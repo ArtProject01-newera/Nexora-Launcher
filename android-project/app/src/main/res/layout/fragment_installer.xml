@@ -95,6 +95,22 @@
                 app:strokeColor="@color/nexora_danger" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_open_tasks"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginEnd="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Tasks"
+                android:textAllCaps="false"
+                android:textColor="@color/nexora_accent_bright"
+                android:textSize="11sp"
+                android:visibility="gone"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/nexora_border" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_rescan_components"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"

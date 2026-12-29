@@ -148,7 +148,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
+            // Keep package name com.nexora.launcher unchanged for Debug & Full Debug APKs.
             versionNameSuffix '-debug'
             debuggable true
             minifyEnabled false
@@ -185,7 +185,7 @@ android {
             if (fullBundle && (variant.flavorName == 'arm64' || variant.flavorName == 'armv7')) {
                 outputFileName = variant.buildType.name == 'release'
                         ? "NEXORA-${archTag}-Full.apk"
-                        : "NEXORA-${archTag}-Full-Debug.apk"
+                        : "NEXORA-Full-Debug-${archTag}.apk"
             } else {
                 outputFileName = "NEXORA-${archTag}-${typeTag}.apk"
             }
@@ -258,20 +258,36 @@ def registerFullBundleCheck = { String taskName, String flavorDirName, String ex
             if (json.targetAbi != expectedAbi) {
                 throw new GradleException("Manifest ABI mismatch in ${manifestFile}: ${json.targetAbi} != ${expectedAbi}")
             }
+            if (json.bundleMode != 'full-offline') {
+                throw new GradleException("Unexpected bundleMode in ${manifestFile}: ${json.bundleMode}")
+            }
             def requiredIds = ['java_8', 'java_17', 'java_21', 'caciocavallo', 'lwjgl', 'jna', 'native_libs', 'launcher_components']
             def foundIds = [] as Set
+            def seenArchives = [] as Set
+            def forbiddenToken = expectedAbi == 'arm64-v8a' ? 'armeabi-v7a' : 'arm64-v8a'
             json.components.each { archName, meta ->
-                def archive = new File(compDir, archName.toString())
+                def nameStr = archName.toString()
+                if (nameStr.contains(forbiddenToken) || nameStr.contains('x86')) {
+                    throw new GradleException("Foreign-ABI archive name detected in ${expectedAbi} bundle: ${nameStr}")
+                }
+                if (!seenArchives.add(nameStr)) {
+                    throw new GradleException("Duplicate archive entry in ${manifestFile}: ${nameStr}")
+                }
+                def archive = new File(compDir, nameStr)
                 if (!archive.exists() || archive.length() <= 0) {
                     throw new GradleException("Missing or empty bundled archive: ${archive}")
                 }
-                foundIds.add(meta.componentId.toString())
+                def cid = meta.componentId.toString()
+                if (!foundIds.add(cid)) {
+                    throw new GradleException("Duplicate componentId in ${manifestFile}: ${cid}")
+                }
             }
             def missing = requiredIds.findAll { !foundIds.contains(it) }
             if (!missing.isEmpty()) {
                 throw new GradleException("Incomplete ${expectedAbi} full bundle! Missing mandatory components: ${missing}")
             }
-            logger.lifecycle("Verified ${expectedAbi} full bundle (${foundIds.size()} components present in ${compDir}).")
+            def java25Note = foundIds.contains('java_25') ? 'included' : 'not bundled (optional)'
+            logger.lifecycle("Verified ${expectedAbi} full bundle (${foundIds.size()} components in ${compDir}; java_25=${java25Note}).")
         }
     }
 }

@@ -25,10 +25,23 @@ Java_com_nexora_launcher_engine_NativeBridgeInfo_nativeSetEnv(
         jstring key,
         jstring value
 ) {
+    if (key == NULL || value == NULL) {
+        return -1;
+    }
     const char *c_key = (*env)->GetStringUTFChars(env, key, NULL);
+    if (c_key == NULL) {
+        return -1;
+    }
     const char *c_val = (*env)->GetStringUTFChars(env, value, NULL);
-    int result = setenv(c_key, c_val, 1);
-    LOGI("setenv %s (status=%d)", c_key, result);
+    if (c_val == NULL) {
+        (*env)->ReleaseStringUTFChars(env, key, c_key);
+        return -1;
+    }
+    int result = -1;
+    if (c_key[0] != '\0') {
+        result = setenv(c_key, c_val, 1);
+        LOGI("setenv %s (status=%d)", c_key, result);
+    }
     (*env)->ReleaseStringUTFChars(env, key, c_key);
     (*env)->ReleaseStringUTFChars(env, value, c_val);
     return result;

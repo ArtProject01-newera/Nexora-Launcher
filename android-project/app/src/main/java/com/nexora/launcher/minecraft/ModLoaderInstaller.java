@@ -149,18 +149,20 @@ public class ModLoaderInstaller {
 
     public File installFabric(String mcVersion, InstallProgress progress) throws IOException {
         requireFileManager();
-        String loaderVer = fetchLatestFabricLoaderVersion(mcVersion);
-        if (progress != null) progress.onStatus("Resolved Fabric " + loaderVer + " for MC " + mcVersion);
-        JsonObject profile = gson.fromJson(fetchFabricProfileJson(mcVersion, loaderVer), JsonObject.class);
-        return saveProfileAndDownloadLibraries(profile, "https://maven.fabricmc.net/", progress);
+        String baseMc = com.nexora.launcher.content.ContentManager.extractBaseMcVersion(mcVersion);
+        String loaderVer = fetchLatestFabricLoaderVersion(baseMc);
+        if (progress != null) progress.onStatus("Resolved Fabric " + loaderVer + " for MC " + baseMc);
+        JsonObject profile = gson.fromJson(fetchFabricProfileJson(baseMc, loaderVer), JsonObject.class);
+        return saveProfileAndDownloadLibraries(profile, "https://maven.fabricmc.net/", "FABRIC", baseMc, progress);
     }
 
     public File installQuilt(String mcVersion, InstallProgress progress) throws IOException {
         requireFileManager();
-        String loaderVer = fetchLatestQuiltLoaderVersion(mcVersion);
-        if (progress != null) progress.onStatus("Resolved Quilt " + loaderVer + " for MC " + mcVersion);
-        JsonObject profile = gson.fromJson(fetchQuiltProfileJson(mcVersion, loaderVer), JsonObject.class);
-        return saveProfileAndDownloadLibraries(profile, "https://maven.quiltmc.org/", progress);
+        String baseMc = com.nexora.launcher.content.ContentManager.extractBaseMcVersion(mcVersion);
+        String loaderVer = fetchLatestQuiltLoaderVersion(baseMc);
+        if (progress != null) progress.onStatus("Resolved Quilt " + loaderVer + " for MC " + baseMc);
+        JsonObject profile = gson.fromJson(fetchQuiltProfileJson(baseMc, loaderVer), JsonObject.class);
+        return saveProfileAndDownloadLibraries(profile, "https://maven.quiltmc.org/", "QUILT", baseMc, progress);
     }
 
     /**
@@ -169,9 +171,10 @@ public class ModLoaderInstaller {
      */
     public File installForgePackage(String mcVersion, InstallProgress progress) throws IOException {
         requireFileManager();
-        String forgeVer = resolveForgeVersion(mcVersion);
-        String profileId = "forge-" + mcVersion + "-" + forgeVer;
-        String installerUrl = buildForgeInstallerUrl(mcVersion, forgeVer);
+        String baseMc = com.nexora.launcher.content.ContentManager.extractBaseMcVersion(mcVersion);
+        String forgeVer = resolveForgeVersion(baseMc);
+        String profileId = "forge-" + baseMc + "-" + forgeVer;
+        String installerUrl = buildForgeInstallerUrl(baseMc, forgeVer);
         if (progress != null) progress.onStatus("Downloading official Forge installer " + forgeVer + "...");
 
         File versionDir = new File(fileManager.getVersionsDir(), profileId);
@@ -183,11 +186,26 @@ public class ModLoaderInstaller {
         downloadFile(installerUrl, installerJar);
 
         extractForgeMetadataSafely(installerJar, versionDir);
-        if (progress != null) progress.onStatus("Prepared Forge profile " + profileId + " (ready for Java installer execution).");
+
+        InstalledVersionStore.InstallRecord rec = new InstalledVersionStore.InstallRecord();
+        rec.versionId = profileId;
+        rec.loaderType = "FORGE";
+        rec.baseMcVersion = baseMc;
+        rec.javaMajor = com.nexora.launcher.runtime.JavaRuntimeManager.recommendJavaMajor(baseMc);
+        rec.installedAtEpochMs = System.currentTimeMillis();
+        new InstalledVersionStore(fileManager).markInstalled(rec);
+
+        if (progress != null) progress.onStatus("Installed Forge profile " + profileId + " (ready for Java installer execution).");
         return versionDir;
     }
 
-    private File saveProfileAndDownloadLibraries(JsonObject profile, String defaultMavenBase, InstallProgress progress) throws IOException {
+    private File saveProfileAndDownloadLibraries(
+            JsonObject profile,
+            String defaultMavenBase,
+            String loaderType,
+            String baseMcVersion,
+            InstallProgress progress
+    ) throws IOException {
         String id = profile.get("id").getAsString();
         File versionDir = new File(fileManager.getVersionsDir(), id);
         assertConfined(fileManager.getVersionsDir(), versionDir);
@@ -201,6 +219,7 @@ public class ModLoaderInstaller {
             gson.toJson(profile, fw);
         }
 
+        int libCount = 0;
         if (profile.has("libraries")) {
             JsonArray libs = profile.getAsJsonArray("libraries");
             for (JsonElement el : libs) {
@@ -215,9 +234,19 @@ public class ModLoaderInstaller {
                     if (progress != null) progress.onStatus("Downloading " + target.getName() + "...");
                     downloadFile(base + relPath, target);
                 }
+                libCount++;
             }
         }
-        if (progress != null) progress.onStatus("Installed loader profile " + id + ".");
+        InstalledVersionStore.InstallRecord rec = new InstalledVersionStore.InstallRecord();
+        rec.versionId = id;
+        rec.loaderType = loaderType;
+        rec.baseMcVersion = baseMcVersion;
+        rec.javaMajor = com.nexora.launcher.runtime.JavaRuntimeManager.recommendJavaMajor(baseMcVersion);
+        rec.librariesVerified = libCount;
+        rec.installedAtEpochMs = System.currentTimeMillis();
+        new InstalledVersionStore(fileManager).markInstalled(rec);
+
+        if (progress != null) progress.onStatus("Installed loader profile " + id + " (" + libCount + " libraries).");
         return profileFile;
     }
 

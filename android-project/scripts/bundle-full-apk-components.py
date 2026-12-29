@@ -160,10 +160,14 @@ def download_verified(
 
 def write_deterministic_zip(out_path: pathlib.Path, files: List[Tuple[str, bytes]]) -> Tuple[str, int]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    written: Set[str] = set()
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel_name, content in sorted(files, key=lambda item: item[0]):
             if not is_safe_rel_path(rel_name):
                 raise ValueError(f"Unsafe zip member path: {rel_name}")
+            if rel_name in written:
+                raise ValueError(f"Duplicate zip member detected for {out_path.name}: {rel_name}")
+            written.add(rel_name)
             info = zipfile.ZipInfo(rel_name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o755 if rel_name.endswith(".so") else 0o644) << 16
@@ -253,15 +257,37 @@ def bundle_abi(
         if comp.get("status") != "available":
             raise ValueError(f"Component {cid} ({abi}) is not available in manifest")
         if comp.get("artifacts"):
-            size = sum(int(a.get("sizeBytes", 0)) for a in comp["artifacts"])
+            seen_art_names: Set[str] = set()
+            size = 0
+            for art in comp["artifacts"]:
+                url = str(art.get("downloadUrl", ""))
+                sha = str(art.get("sha256", "")).strip()
+                fname = str(art.get("fileName", ""))
+                if not url.startswith("https://"):
+                    raise ValueError(f"Non-HTTPS URL in {cid}/{fname}: {url}")
+                if len(sha) != 64 or not all(ch in "0123456789abcdefABCDEF" for ch in sha):
+                    raise ValueError(f"Invalid SHA-256 hash in {cid}/{fname}: {sha}")
+                if fname in seen_art_names:
+                    raise ValueError(f"Duplicate artifact name in {cid}: {fname}")
+                seen_art_names.add(fname)
+                size += int(art.get("sizeBytes", 0))
         else:
+            url = str(comp.get("downloadUrl", ""))
+            sha = str(comp.get("sha256", "")).strip()
+            if not url.startswith("https://"):
+                raise ValueError(f"Non-HTTPS URL in {cid}: {url}")
+            if len(sha) != 64 or not all(ch in "0123456789abcdefABCDEF" for ch in sha):
+                raise ValueError(f"Invalid SHA-256 hash in {cid}: {sha}")
             size = int(comp.get("sizeBytes", 0))
         projected_total += size
-        print(f"  - {cid}: {comp['archiveName']} ({comp['archiveFormat']}, ~{size / (1024*1024):.2f} MB)")
+        opt_tag = "" if comp.get("mandatory", True) else " [OPTIONAL]"
+        print(f"  - {cid}{opt_tag}: {comp['archiveName']} ({comp['archiveFormat']}, ~{size / (1024*1024):.2f} MB)")
 
     print(f"  Projected download/bundle payload: {projected_total / (1024*1024):.2f} MB")
+    print(f"  Optional Java 25 included: {'yes' if include_java25 else 'no'}")
+    print("  NOTE: libpojavexec.so is NOT in upstream prebuilt sets; Launch Blocked remains active until compiled via NDK.")
     if dry_run:
-        print(f"  [DRY RUN] Manifest validated for {abi}.")
+        print(f"  [DRY RUN] Manifest validated for {abi} (HTTPS + SHA-256 format + zero duplicate artifacts).")
         return
 
     asset_dir.mkdir(parents=True, exist_ok=True)

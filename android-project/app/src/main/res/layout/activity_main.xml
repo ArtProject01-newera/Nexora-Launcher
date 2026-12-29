@@ -110,6 +110,11 @@
                     android:text="@string/nav_downloads" />
 
                 <TextView
+                    android:id="@+id/side_tasks"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_tasks" />
+
+                <TextView
                     android:id="@+id/side_settings"
                     style="@style/NexoraSidebarItem"
                     android:text="@string/nav_settings" />

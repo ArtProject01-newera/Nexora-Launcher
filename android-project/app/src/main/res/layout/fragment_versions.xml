@@ -110,18 +110,18 @@
             android:id="@+id/progress_install"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="8dp"
             android:layout_marginTop="10dp"
             android:max="100"
             android:progress="0"
-            android:progressTint="@color/nexora_accent"
+            android:progressDrawable="@drawable/bg_installer_progress"
             android:visibility="gone" />
 
         <TextView
             android:id="@+id/txt_install_progress"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:fontFamily="monospace"
             android:textColor="@color/nexora_text_secondary"
             android:textSize="11sp"
@@ -158,6 +158,18 @@
                 android:visibility="gone"
                 app:cornerRadius="8dp"
                 app:strokeColor="@color/nexora_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_versions_open_tasks"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:text="Tasks"
+                android:textColor="@color/nexora_accent_glow"
+                android:textSize="12sp"
+                app:cornerRadius="8dp"
+                app:strokeColor="@color/nexora_border_purple" />
         </LinearLayout>
     </LinearLayout>
 

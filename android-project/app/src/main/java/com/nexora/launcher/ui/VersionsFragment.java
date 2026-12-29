@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -16,26 +17,30 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.gson.JsonObject;
+import com.nexora.launcher.MainActivity;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
 import com.nexora.launcher.minecraft.InstalledVersionStore;
-import com.nexora.launcher.minecraft.MinecraftInstaller;
-import com.nexora.launcher.minecraft.ResumableDownloader;
 import com.nexora.launcher.minecraft.VersionManifestService;
 import com.nexora.launcher.runtime.JavaRuntimeManager;
+import com.nexora.launcher.tasks.TaskItem;
+import com.nexora.launcher.tasks.TaskManager;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-public class VersionsFragment extends Fragment {
+/**
+ * Official Mojang Minecraft version browser integrated directly with NEXORA TaskManager
+ * and AndroidX WorkManager so installs persist safely across screens and restarts.
+ */
+public class VersionsFragment extends Fragment implements TaskManager.TasksListener {
 
     private VersionManifestService manifestService;
     private JavaRuntimeManager runtimeManager;
-    private MinecraftInstaller installer;
     private InstalledVersionStore installedStore;
+    private TaskManager taskManager;
     private VersionAdapter adapter;
 
     private TextView txtStatus;
@@ -48,12 +53,13 @@ public class VersionsFragment extends Fragment {
     private MaterialButton btnAll;
     private MaterialButton btnInstall;
     private MaterialButton btnCancel;
+    private MaterialButton btnOpenTasks;
 
     private String filterType = "release";
     private VersionManifestService.VersionEntry selectedEntry;
     private JsonObject selectedVersionJson;
-    private AtomicBoolean cancelFlag = new AtomicBoolean(false);
-    private boolean installing = false;
+    private TaskItem.TaskStatus lastSelectedTaskStatus;
+    private String lastShownErrorKey = "";
 
     @Nullable
     @Override
@@ -66,8 +72,8 @@ public class VersionsFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         manifestService = new VersionManifestService();
         runtimeManager = new JavaRuntimeManager(requireContext());
-        installer = new MinecraftInstaller(NexoraApplication.getInstance().getFileManager());
         installedStore = new InstalledVersionStore(NexoraApplication.getInstance().getFileManager());
+        taskManager = TaskManager.getInstance(requireContext());
 
         txtStatus = view.findViewById(R.id.txt_versions_status);
         txtDetail = view.findViewById(R.id.txt_version_detail);
@@ -79,6 +85,7 @@ public class VersionsFragment extends Fragment {
         btnAll = view.findViewById(R.id.btn_filter_all);
         btnInstall = view.findViewById(R.id.btn_install_version);
         btnCancel = view.findViewById(R.id.btn_cancel_install);
+        btnOpenTasks = view.findViewById(R.id.btn_versions_open_tasks);
 
         RecyclerView recycler = view.findViewById(R.id.recycler_versions);
         recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
@@ -89,11 +96,12 @@ public class VersionsFragment extends Fragment {
         btnRelease.setOnClickListener(v -> setFilter("release"));
         btnSnapshot.setOnClickListener(v -> setFilter("snapshot"));
         btnAll.setOnClickListener(v -> setFilter("all"));
-        btnInstall.setOnClickListener(v -> startInstallation());
-        btnCancel.setOnClickListener(v -> {
-            cancelFlag.set(true);
-            btnCancel.setEnabled(false);
-            txtInstallProgress.setText("Pausing after current chunk (partial progress kept)...");
+        btnInstall.setOnClickListener(v -> startOrResumeInstallation());
+        btnCancel.setOnClickListener(v -> pauseSelectedInstallation());
+        btnOpenTasks.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openTasksScreen();
+            }
         });
 
         updateFilterButtonColors();
@@ -102,6 +110,28 @@ public class VersionsFragment extends Fragment {
         } else {
             fetchManifest();
         }
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (taskManager != null) {
+            taskManager.addListener(this);
+        }
+    }
+
+    @Override
+    public void onStop() {
+        if (taskManager != null) {
+            taskManager.removeListener(this);
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onTasksUpdated(List<TaskItem> tasks) {
+        if (!isAdded()) return;
+        syncSelectedTaskUi();
     }
 
     private void setFilter(String next) {
@@ -161,9 +191,12 @@ public class VersionsFragment extends Fragment {
     private void selectVersion(VersionManifestService.VersionEntry entry) {
         selectedEntry = entry;
         selectedVersionJson = null;
+        lastSelectedTaskStatus = null;
+        lastShownErrorKey = "";
         NexoraSessionState.get().setSelectedVersionId(entry.id);
         btnInstall.setEnabled(false);
         txtDetail.setText("Selected " + entry.id + " — loading official metadata...");
+        syncSelectedTaskUi();
 
         NexoraApplication.getInstance().getIoExecutor().execute(() -> {
             try {
@@ -174,11 +207,10 @@ public class VersionsFragment extends Fragment {
                 JsonObject client = json.getAsJsonObject("downloads").getAsJsonObject("client");
                 long sizeBytes = client.get("size").getAsLong();
                 String sha1 = client.get("sha1").getAsString();
-                int libCount = json.getAsJsonArray("libraries").size();
+                int libCount = json.has("libraries") ? json.getAsJsonArray("libraries").size() : 0;
                 boolean hasLogging = json.has("logging");
                 String abi = runtimeManager.getPrimaryAbi();
                 boolean abiOk = JavaRuntimeManager.isJavaSupportedOnAbi(javaMajor, abi);
-                boolean isInstalled = installedStore.isInstalled(entry.id);
 
                 String summary = String.format(
                         Locale.US,
@@ -193,82 +225,158 @@ public class VersionsFragment extends Fragment {
                 );
                 if (!isAdded()) return;
                 requireActivity().runOnUiThread(() -> {
+                    if (selectedEntry == null || !entry.id.equals(selectedEntry.id)) return;
                     selectedVersionJson = json;
                     txtDetail.setText(summary);
-                    if (!installing) {
-                        btnInstall.setEnabled(true);
-                        btnInstall.setText(isInstalled ? "Verify / Repair " + entry.id : "Install " + entry.id);
-                    }
+                    syncSelectedTaskUi();
                 });
             } catch (Exception ex) {
                 if (!isAdded()) return;
-                requireActivity().runOnUiThread(() ->
-                        txtDetail.setText("Failed to inspect " + entry.id + ": " + ex.getMessage())
-                );
+                requireActivity().runOnUiThread(() -> {
+                    if (selectedEntry == null || !entry.id.equals(selectedEntry.id)) return;
+                    txtDetail.setText("Failed to inspect " + entry.id + ": " + ex.getMessage());
+                    syncSelectedTaskUi();
+                });
             }
         });
     }
 
-    private void startInstallation() {
-        if (installing || selectedVersionJson == null || selectedEntry == null) return;
-        installing = true;
-        cancelFlag = new AtomicBoolean(false);
-        btnInstall.setEnabled(false);
-        btnCancel.setVisibility(View.VISIBLE);
-        btnCancel.setEnabled(true);
-        progressInstall.setVisibility(View.VISIBLE);
-        progressInstall.setProgress(0);
-        txtInstallProgress.setVisibility(View.VISIBLE);
-        txtInstallProgress.setText("Preparing official Mojang download pipeline...");
-
-        final JsonObject targetJson = selectedVersionJson;
-        NexoraApplication.getInstance().getIoExecutor().execute(() -> {
-            try {
-                MinecraftInstaller.InstallSummary summary = installer.installVersion(
-                        targetJson,
-                        cancelFlag,
-                        (phase, item, done, total) -> {
-                            int pct = Math.min(100, Math.round((done * 100f) / Math.max(1, total)));
-                            if (!isAdded()) return;
-                            requireActivity().runOnUiThread(() -> {
-                                progressInstall.setProgress(pct);
-                                txtInstallProgress.setText(phase + " (" + pct + "%): " + item);
-                            });
-                        }
-                );
-                if (!isAdded()) return;
-                requireActivity().runOnUiThread(() -> {
-                    installing = false;
-                    btnCancel.setVisibility(View.GONE);
-                    btnInstall.setEnabled(true);
-                    btnInstall.setText("Verify / Repair " + summary.versionId);
-                    progressInstall.setProgress(100);
-                    txtInstallProgress.setText(
-                            "Installed " + summary.versionId
-                                    + " · downloaded=" + summary.downloaded
-                                    + ", resumed=" + summary.resumed
-                                    + ", cached=" + summary.skippedCached
-                    );
-                    renderList();
-                });
-            } catch (ResumableDownloader.InterruptedIOExceptionWrapper paused) {
-                if (!isAdded()) return;
-                requireActivity().runOnUiThread(() -> {
-                    installing = false;
-                    btnCancel.setVisibility(View.GONE);
-                    btnInstall.setEnabled(true);
-                    btnInstall.setText("Resume " + selectedEntry.id);
-                    txtInstallProgress.setText("Paused — tap Resume to continue from saved .part file.");
-                });
-            } catch (Exception ex) {
-                if (!isAdded()) return;
-                requireActivity().runOnUiThread(() -> {
-                    installing = false;
-                    btnCancel.setVisibility(View.GONE);
-                    btnInstall.setEnabled(true);
-                    txtInstallProgress.setText("Install error: " + ex.getMessage());
-                });
+    private void startOrResumeInstallation() {
+        if (selectedEntry == null) return;
+        TaskItem existing = taskManager.findMinecraftTask(selectedEntry.id);
+        if (existing != null && existing.isActive()) {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openTasksScreen();
             }
-        });
+            return;
+        }
+        if (existing != null && existing.canResume()) {
+            lastShownErrorKey = "";
+            taskManager.resumeTask(existing.id);
+            syncSelectedTaskUi();
+            return;
+        }
+        if (selectedVersionJson == null && (selectedEntry.url == null || selectedEntry.url.isEmpty())) {
+            return;
+        }
+        lastShownErrorKey = "";
+        taskManager.enqueueMinecraftInstall(selectedEntry.id, selectedEntry.url, selectedVersionJson);
+        syncSelectedTaskUi();
+    }
+
+    private void pauseSelectedInstallation() {
+        if (selectedEntry == null) return;
+        TaskItem existing = taskManager.findMinecraftTask(selectedEntry.id);
+        if (existing != null && existing.canPause()) {
+            btnCancel.setEnabled(false);
+            txtInstallProgress.setText("Pausing after current chunk (partial progress kept)...");
+            taskManager.pauseTask(existing.id);
+        }
+    }
+
+    private void syncSelectedTaskUi() {
+        if (!isAdded() || selectedEntry == null) {
+            return;
+        }
+        TaskItem task = taskManager.findMinecraftTask(selectedEntry.id);
+        boolean isInstalled = installedStore.isInstalled(selectedEntry.id);
+
+        if (task == null) {
+            progressInstall.setVisibility(View.GONE);
+            txtInstallProgress.setVisibility(View.GONE);
+            btnCancel.setVisibility(View.GONE);
+            btnInstall.setEnabled(selectedVersionJson != null);
+            btnInstall.setText(isInstalled ? "Verify / Repair " + selectedEntry.id : "Install " + selectedEntry.id);
+            lastSelectedTaskStatus = null;
+            return;
+        }
+
+        TaskItem.TaskStatus prevStatus = lastSelectedTaskStatus;
+        lastSelectedTaskStatus = task.status;
+
+        if (task.status == TaskItem.TaskStatus.COMPLETED && prevStatus != TaskItem.TaskStatus.COMPLETED) {
+            renderList();
+        }
+
+        progressInstall.setVisibility(View.VISIBLE);
+        progressInstall.setIndeterminate(task.status == TaskItem.TaskStatus.QUEUED && task.progressPercent <= 0);
+        if (!progressInstall.isIndeterminate()) {
+            progressInstall.setProgress(TaskItem.clampPercent(task.progressPercent));
+        }
+        txtInstallProgress.setVisibility(View.VISIBLE);
+
+        if (task.isActive()) {
+            btnInstall.setEnabled(false);
+            btnInstall.setText(task.status.label + " " + task.progressPercent + "%");
+            btnCancel.setVisibility(task.canPause() ? View.VISIBLE : View.GONE);
+            btnCancel.setEnabled(true);
+            String speed = TaskItem.formatSpeed(task.speedBytesPerSec);
+            String label = task.status.label + " (" + task.progressPercent + "%): " + task.fileName;
+            if (!speed.isEmpty()) label += " · " + speed;
+            if (!task.verifyStatus.isEmpty()) label += " · " + task.verifyStatus;
+            txtInstallProgress.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_text_secondary));
+            txtInstallProgress.setText(label);
+        } else if (task.status == TaskItem.TaskStatus.PAUSED) {
+            btnCancel.setVisibility(View.GONE);
+            btnInstall.setEnabled(true);
+            btnInstall.setText("Resume " + selectedEntry.id);
+            txtInstallProgress.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_warning));
+            txtInstallProgress.setText("Paused (" + task.progressPercent + "%) — " + task.verifyStatus);
+        } else if (task.status == TaskItem.TaskStatus.FAILED) {
+            btnCancel.setVisibility(View.GONE);
+            btnInstall.setEnabled(true);
+            btnInstall.setText("Retry " + selectedEntry.id);
+            txtInstallProgress.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_danger));
+            String errSummary = !task.errorMessage.isEmpty() ? task.errorMessage : "Installation failed.";
+            if (!task.expectedHash.isEmpty() || !task.actualHash.isEmpty()) {
+                errSummary += "\nExpected: " + task.expectedHash + "\nActual:   " + task.actualHash;
+            }
+            txtInstallProgress.setText(errSummary);
+
+            String errKey = task.id + ":" + task.attempts + ":" + task.updatedAtMs;
+            if (prevStatus != null && prevStatus != TaskItem.TaskStatus.FAILED) {
+                if (!errKey.equals(lastShownErrorKey)) {
+                    lastShownErrorKey = errKey;
+                    showInstallFailureDialog(task);
+                }
+            }
+        } else if (task.status == TaskItem.TaskStatus.CANCELLED) {
+            btnCancel.setVisibility(View.GONE);
+            btnInstall.setEnabled(true);
+            btnInstall.setText("Install " + selectedEntry.id);
+            txtInstallProgress.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_text_secondary));
+            txtInstallProgress.setText("Cancelled — tap Install to start again.");
+        } else {
+            btnCancel.setVisibility(View.GONE);
+            btnInstall.setEnabled(selectedVersionJson != null || isInstalled);
+            btnInstall.setText(isInstalled ? "Verify / Repair " + selectedEntry.id : "Install " + selectedEntry.id);
+            progressInstall.setProgress(100);
+            txtInstallProgress.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_ok));
+            txtInstallProgress.setText("Installed " + selectedEntry.id + " · " + task.verifyStatus);
+        }
+    }
+
+    private void showInstallFailureDialog(TaskItem task) {
+        if (!isAdded()) return;
+        StringBuilder msg = new StringBuilder();
+        if (!task.failedFileName.isEmpty()) {
+            msg.append("File: ").append(task.failedFileName).append("\n\n");
+        }
+        msg.append(task.errorMessage);
+        if (!task.expectedHash.isEmpty() && !task.actualHash.isEmpty()) {
+            msg.append("\n\nExpected SHA-1:\n").append(task.expectedHash)
+                    .append("\n\nActual SHA-1:\n").append(task.actualHash);
+        }
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Install Failed")
+                .setMessage(msg.toString())
+                .setPositiveButton("Retry", (d, w) -> taskManager.retryTask(task.id))
+                .setNeutralButton("Open Tasks", (d, w) -> {
+                    if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).openTasksScreen();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 }

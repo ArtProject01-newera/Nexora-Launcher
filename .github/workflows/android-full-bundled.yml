@@ -6,16 +6,17 @@ on:
       include_java25:
         description: 'Include optional Java Runtime 25 inside Full APKs'
         required: false
-        default: 'false'
+        default: 'true'
         type: string
       enable_ndk:
-        description: 'Compile optional CMake JNI bridge (requires NDK)'
+        description: 'Compile CMake JNI bridge libnexora_bridge.so (installs NDK 26 + CMake 3.22.1)'
         required: false
-        default: 'false'
+        default: 'true'
         type: string
   push:
     tags:
       - 'full-v*'
+      - 'full-debug-v*'
 
 permissions:
   contents: write
@@ -23,12 +24,14 @@ permissions:
 env:
   ANDROID_COMPILE_SDK: '34'
   ANDROID_BUILD_TOOLS: '34.0.0'
+  ANDROID_NDK_VERSION: '26.1.10909125'
+  ANDROID_CMAKE_VERSION: '3.22.1'
   GRADLE_VERSION: '8.7'
   JAVA_VERSION: '17'
 
 jobs:
   build-full-bundled-apks:
-    name: Bundle Components & Build NEXORA-ARM64-Full.apk / NEXORA-ARMv7-Full.apk
+    name: Bundle Components & Build NEXORA-Full-Debug-ARM64.apk / NEXORA-Full-Debug-ARMv7.apk
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -45,13 +48,18 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Setup Android SDK
+      - name: Setup Android SDK (with optional NDK + CMake)
         uses: android-actions/setup-android@v4
         env:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 cmdline-tools;latest'
+          packages: >-
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+            cmdline-tools;latest
+            ${{ (github.event.inputs.enable_ndk || 'true') == 'true' && 'ndk;26.1.10909125 cmake;3.22.1' || '' }}
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -62,14 +70,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .nexora-component-cache
-          key: nexora-full-bundle-v1-${{ hashFiles('android-project/app/src/main/assets/components/arm64-v8a.json', 'android-project/app/src/main/assets/components/armeabi-v7a.json') }}
+          key: nexora-full-bundle-v2-${{ hashFiles('android-project/app/src/main/assets/components/arm64-v8a.json', 'android-project/app/src/main/assets/components/armeabi-v7a.json') }}
 
-      - name: Bundle verified per-ABI components into APK assets
+      - name: Validate manifests & bundle verified per-ABI components into APK assets
         run: |
           EXTRA=""
-          if [ "${{ github.event.inputs.include_java25 || 'false' }}" = "true" ]; then
+          if [ "${{ github.event.inputs.include_java25 || 'true' }}" = "true" ]; then
             EXTRA="--include-java25"
           fi
+          python3 android-project/scripts/bundle-full-apk-components.py --abi all $EXTRA --dry-run
           python3 android-project/scripts/bundle-full-apk-components.py --abi all $EXTRA
 
       - name: Run native ABI audit & unit tests
@@ -86,29 +95,34 @@ jobs:
           echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
           "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
 
-      - name: Build Full Bundled Debug APKs (ARM64 & ARMv7)
+      - name: Build & Verify Full Bundled Debug APKs (ARM64 & ARMv7)
         working-directory: android-project
         env:
           MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
         run: |
-          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
+          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'true' }}"
+          NDK_FLAG=""
+          if [ "$ENABLE_NDK" = "true" ]; then
+            NDK_FLAG="--expect-ndk"
+          fi
           "$GRADLE_CMD" assembleArm64Debug assembleArmv7Debug \
             -Pnexora.fullBundle=true \
             -Pnexora.requireFullBundle=true \
             -Pnexora.enableNdk="$ENABLE_NDK" \
             --no-daemon
           ./scripts/verify-full-apk.sh \
-            app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Full-Debug.apk \
-            app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Full-Debug.apk \
-            debug
+            app/build/outputs/apk/arm64/debug/NEXORA-Full-Debug-ARM64.apk \
+            app/build/outputs/apk/armv7/debug/NEXORA-Full-Debug-ARMv7.apk \
+            debug \
+            $NDK_FLAG
 
       - name: Upload Full Debug APKs
         uses: actions/upload-artifact@v4
         with:
           name: nexora-full-debug-apks
           path: |
-            android-project/app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Full-Debug.apk
-            android-project/app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Full-Debug.apk
+            android-project/app/build/outputs/apk/arm64/debug/NEXORA-Full-Debug-ARM64.apk
+            android-project/app/build/outputs/apk/armv7/debug/NEXORA-Full-Debug-ARMv7.apk
             android-project/dist-full-reports/*
           if-no-files-found: error
 
@@ -138,7 +152,11 @@ jobs:
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
           echo "$NEXORA_KEYSTORE_BASE64" | base64 --decode > /tmp/nexora-release.jks
-          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
+          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'true' }}"
+          NDK_FLAG=""
+          if [ "$ENABLE_NDK" = "true" ]; then
+            NDK_FLAG="--expect-ndk"
+          fi
           NEXORA_KEYSTORE_PATH=/tmp/nexora-release.jks "$GRADLE_CMD" assembleArm64Release assembleArmv7Release \
             -Pnexora.fullBundle=true \
             -Pnexora.requireFullBundle=true \
@@ -148,7 +166,8 @@ jobs:
           ./scripts/verify-full-apk.sh \
             app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk \
             app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk \
-            release
+            release \
+            $NDK_FLAG
 
       - name: Clean up temporary keystore
         if: always()

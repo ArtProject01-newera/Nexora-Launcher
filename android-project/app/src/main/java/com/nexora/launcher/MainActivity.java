@@ -20,6 +20,7 @@ import com.nexora.launcher.ui.DownloadsFragment;
 import com.nexora.launcher.ui.FilesFragment;
 import com.nexora.launcher.ui.ModsFragment;
 import com.nexora.launcher.ui.SettingsFragment;
+import com.nexora.launcher.ui.TasksFragment;
 import com.nexora.launcher.ui.VersionsFragment;
 
 import java.util.LinkedHashMap;
@@ -27,7 +28,7 @@ import java.util.Map;
 
 /**
  * Native Android landscape entry Activity hosting vertical sidebar navigation across:
- * Home, Installer, Versions, Accounts, Mods, Resource Packs, Shaders, Downloads, Settings, Files, and About.
+ * Home, Installer, Versions, Accounts, Mods, Resource Packs, Shaders, Downloads, Tasks, Settings, Files, and About.
  *
  * On startup, ALWAYS validates actual component files, receipts, and ELF ABI headers on disk:
  * - COMPLETED_VALID: unlocks sidebar and opens Home immediately.
@@ -84,6 +85,9 @@ public class MainActivity extends AppCompatActivity {
         });
         registerSidebarItem(R.id.side_downloads, new Runnable() {
             @Override public void run() { switchToGuarded(R.id.side_downloads, new DownloadsFragment()); }
+        });
+        registerSidebarItem(R.id.side_tasks, new Runnable() {
+            @Override public void run() { switchToGuarded(R.id.side_tasks, new TasksFragment()); }
         });
         registerSidebarItem(R.id.side_settings, new Runnable() {
             @Override public void run() { switchToGuarded(R.id.side_settings, new SettingsFragment()); }
@@ -285,6 +289,11 @@ public class MainActivity extends AppCompatActivity {
                 ? ComponentInstallerFragment.MODE_SETUP
                 : ComponentInstallerFragment.MODE_MANAGE;
         switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
+    }
+
+    public void openTasksScreen() {
+        if (setupGateLocked) return;
+        switchTo(R.id.side_tasks, new TasksFragment());
     }
 
     public void openAboutScreen() {

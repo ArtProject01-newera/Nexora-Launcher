@@ -177,6 +177,10 @@ public class SettingsFragment extends Fragment {
     private long storageCacheBytes = -1L;
     private long storageTempPartBytes = -1L;
 
+    // Async EGL GPU driver probe cache (never runs on UI thread)
+    private boolean gpuProbeStarted = false;
+    private DeviceHardwareInspector.GpuDriverProbe cachedGpuProbe = null;
+
     // Shared views across layout/, layout-land/, layout-sw600dp/
     private View settingsRoot;
     private LinearLayout sidebarPane;
@@ -812,29 +816,8 @@ public class SettingsFragment extends Fragment {
                 "Download", this::openInstallerFromSettings,
                 "Manage", this::showRuntimeManagerDialog);
 
-        // 2.4 Runtime Architecture
-        List<TableRowData> archRows = new ArrayList<>();
-        String[] allAbis = new String[]{"armeabi-v7a", "arm64-v8a", "x86", "x86_64"};
-        for (String candidateAbi : allAbis) {
-            String friendly = RuntimeArchiveUtils.toFriendlyAbiLabel(candidateAbi);
-            boolean supportedOnDevice = hw.supportedAbisText != null && hw.supportedAbisText.contains(candidateAbi);
-            boolean isPrimary = candidateAbi.equals(hw.primaryAbi);
-            String status = isPrimary ? "Device Primary" : (supportedOnDevice ? "Supported" : "Unsupported");
-            archRows.add(new TableRowData(
-                    R.drawable.ic_set_android,
-                    friendly,
-                    candidateAbi,
-                    status,
-                    supportedOnDevice,
-                    v -> showHardwareReportDialog()
-            ));
-        }
-        addTableRow(list, Category.JAVA, "Runtime Architecture",
-                "Architecture", "Android ABI", "Device Support",
-                "runtime architecture armv7 arm64 x86 x86_64 abi device",
-                archRows);
-
-        addInfoRow(list, Category.JAVA, "Runtime Architecture",
+        // 2.4 Automatic ABI Resolution (read-only internal detection; manual ABI table removed)
+        addInfoRow(list, Category.JAVA, null,
                 "Automatic ABI Resolution",
                 "Locked to this APK build (" + apkBuildShort + " / " + apkBuildAbi
                         + "). Device supported ABIs: " + hw.supportedAbisText + ".",
@@ -977,15 +960,19 @@ public class SettingsFragment extends Fragment {
         // ============================================================
         // 4. RENDERER
         // ============================================================
+        ensureGpuProbeStarted();
+        EngineRegistry.NativeLibAudit nativeAudit = EngineRegistry.auditNativeLibs(requireContext(), hw.primaryAbi);
+        RendererProfileManager.FallbackResolution fallbackRes =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        requireContext(), config.renderer, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11);
+
         List<String> rendererLabels = new ArrayList<>();
         List<String> rendererValues = new ArrayList<>();
         for (LaunchConfig.Renderer r : LaunchConfig.Renderer.values()) {
-            boolean hwCompat = RendererProfileManager.isRendererCompatible(
-                    r, hw.primaryAbi, hw.supportsVulkan11, hw.glesMajor);
-            boolean binReady = RendererProfileManager.isRendererBinaryAvailable(
-                    requireContext(), r, hw.primaryAbi);
-            if (config.disableIncompatibleRenderers && !hwCompat) continue;
-            String tag = !hwCompat ? " [Incompatible]" : (binReady ? "" : " [Binary Missing]");
+            RendererProfileManager.RendererReadiness rr = RendererProfileManager.evaluateRenderer(
+                    requireContext(), r, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11, true);
+            if (config.disableIncompatibleRenderers && !rr.hardwareCompatible) continue;
+            String tag = rr.isReady() ? "" : (" [" + rr.status.displayLabel + "]");
             rendererLabels.add(r.displayName + tag);
             rendererValues.add(r.name());
         }
@@ -996,7 +983,7 @@ public class SettingsFragment extends Fragment {
 
         addDropdownRow(list, Category.RENDERER, "OpenGL Backend",
                 "Active Renderer",
-                "Select graphics translation backend filtered by ABI, GPU capability, and binary availability.",
+                "Select graphics translation backend filtered by ABI, GPU capability, and native library readiness.",
                 R.drawable.ic_set_renderer,
                 config.renderer.displayName,
                 rendererLabels.toArray(new String[0]),
@@ -1004,26 +991,44 @@ public class SettingsFragment extends Fragment {
                 config.renderer.name(),
                 val -> {
                     LaunchConfig.Renderer chosen = LaunchConfig.Renderer.valueOf(val);
-                    String reason = RendererProfileManager.getCompatibilityReason(
-                            requireContext(), chosen, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11);
-                    boolean hwCompat = RendererProfileManager.isRendererCompatible(
-                            chosen, hw.primaryAbi, hw.supportsVulkan11, hw.glesMajor);
+                    RendererProfileManager.RendererReadiness rr = RendererProfileManager.evaluateRenderer(
+                            requireContext(), chosen, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11, true);
                     config.renderer = chosen;
-                    persistConfig(hwCompat ? ("Renderer: " + chosen.name()) : "Incompatible renderer");
-                    if (!"Ready".equals(reason)) {
+                    persistConfig(rr.isReady() ? ("Renderer: " + chosen.name()) : rr.status.displayLabel);
+                    if (!rr.isReady()) {
                         Toast.makeText(requireContext(),
-                                chosen.name() + ": " + reason,
+                                chosen.name() + ": " + rr.reason,
                                 Toast.LENGTH_LONG).show();
                     }
                     renderActiveView();
                 });
 
-        List<String> missingNativeLibs = EngineRegistry.inspectNativeLibs(requireContext(), hw.primaryAbi);
-        if (!missingNativeLibs.isEmpty()) {
+        if (fallbackRes.fallbackUsed) {
             addWarningBanner(list, Category.RENDERER, null,
-                    "Missing native libraries for " + hw.primaryAbi + ": " + missingNativeLibs.size()
-                            + " file(s). Open Component Installer to download available libs; libpojavexec.so requires NDK build.",
-                    true);
+                    "Automatic fallback active: " + fallbackRes.reason
+                            + ". Runtime will use " + fallbackRes.effective.name()
+                            + (fallbackRes.effectiveReadiness != null && fallbackRes.effectiveReadiness.isReady()
+                                    ? " (Ready)." : " (still missing required binary)."),
+                    false);
+        }
+
+        if (nativeAudit.hasFatalIssues()) {
+            StringBuilder warn = new StringBuilder();
+            warn.append("Missing required native libraries for ").append(hw.primaryAbi)
+                    .append(": ").append(nativeAudit.missingRequired.size()).append(" file(s)");
+            if (!nativeAudit.abiMismatched.isEmpty()) {
+                warn.append(", ABI mismatch: ").append(nativeAudit.abiMismatched.size());
+            }
+            if (!nativeAudit.missingOptional.isEmpty()) {
+                warn.append(" (Optional missing: ").append(nativeAudit.missingOptional.size()).append(" — non-fatal)");
+            }
+            warn.append(". Open Component Installer to download available libs; libpojavexec.so requires NDK build.");
+            addWarningBanner(list, Category.RENDERER, null, warn.toString(), true);
+        } else if (!nativeAudit.missingOptional.isEmpty()) {
+            addWarningBanner(list, Category.RENDERER, null,
+                    "All required native libraries present. Missing optional backends/helpers: "
+                            + nativeAudit.missingOptional.size() + " (non-fatal).",
+                    false);
         }
 
         addSwitchRow(list, Category.RENDERER, "OpenGL Backend",
@@ -1055,29 +1060,53 @@ public class SettingsFragment extends Fragment {
                     checked -> { config.zinkLazyDescriptors = checked; persistConfig(null); });
         }
 
+        String gpuDriverDisplay = (cachedGpuProbe != null && cachedGpuProbe.ok)
+                ? cachedGpuProbe.getSummaryLabel()
+                : hw.getGpuDriverLabel();
         List<TableRowData> gpuRows = new ArrayList<>();
         gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "OpenGL ES", hw.getGlesLabel(),
                 hw.glesMajor >= 2 ? "Ready" : "Unknown", hw.glesMajor >= 2,
                 v -> showHardwareReportDialog()));
-        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "Vulkan 1.1", abiShort,
-                hw.supportsVulkan11 ? "Supported" : "Unavailable", hw.supportsVulkan11,
+        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "Vulkan", hw.getVulkanLabel(),
+                hw.supportsVulkan11 ? "Vulkan 1.1+" : (hw.supportsVulkan ? "Vulkan 1.0" : "Unavailable"),
+                hw.supportsVulkan11,
                 v -> showHardwareReportDialog()));
-        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "Native Libs", hw.primaryAbi,
-                missingNativeLibs.isEmpty() ? "Complete" : (missingNativeLibs.size() + " missing"),
-                missingNativeLibs.isEmpty(),
+        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "GPU Driver", gpuDriverDisplay,
+                hw.primaryAbi, true,
+                v -> showHardwareReportDialog()));
+        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "Required Libs",
+                nativeAudit.presentRequired.size() + "/" + nativeAudit.requiredTotal() + " (" + hw.primaryAbi + ")",
+                nativeAudit.hasFatalIssues()
+                        ? (nativeAudit.missingRequired.size() + " missing"
+                                + (!nativeAudit.abiMismatched.isEmpty() ? (" · " + nativeAudit.abiMismatched.size() + " ABI err") : ""))
+                        : "Complete",
+                !nativeAudit.hasFatalIssues(),
+                v -> openInstallerFromSettings()));
+        gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, "Optional Libs",
+                nativeAudit.presentOptional.size() + "/" + nativeAudit.optionalTotal() + " (non-fatal)",
+                nativeAudit.missingOptional.isEmpty()
+                        ? "Complete"
+                        : (nativeAudit.missingOptional.size() + " not installed"),
+                true,
                 v -> openInstallerFromSettings()));
         for (LaunchConfig.Renderer r : LaunchConfig.Renderer.values()) {
-            String reason = RendererProfileManager.getCompatibilityReason(
-                    requireContext(), r, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11);
-            boolean ready = "Ready".equals(reason);
+            RendererProfileManager.RendererReadiness rr = RendererProfileManager.evaluateRenderer(
+                    requireContext(), r, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11, true);
             gpuRows.add(new TableRowData(R.drawable.ic_set_renderer, r.name(),
-                    RendererProfileManager.getCandidateLibraryFiles(r)[0],
-                    reason, ready,
-                    v -> openInstallerFromSettings()));
+                    rr.libraryFile,
+                    rr.reason, rr.isReady(),
+                    v -> {
+                        if (rr.status == RendererProfileManager.ReadinessStatus.NOT_COMPATIBLE
+                                || rr.status == RendererProfileManager.ReadinessStatus.DRIVER_UNAVAILABLE) {
+                            showHardwareReportDialog();
+                        } else {
+                            openInstallerFromSettings();
+                        }
+                    }));
         }
         addTableRow(list, Category.RENDERER, "GPU & Renderer Readiness",
                 "Backend", "Library", "Status",
-                "gpu opengl es vulkan 1.1 native libs abi gl4es angle zink virgl osmesa",
+                "gpu opengl es vulkan driver native libs required optional abi gl4es angle zink virgl osmesa fallback",
                 gpuRows);
 
         // ============================================================
@@ -2889,21 +2918,64 @@ public class SettingsFragment extends Fragment {
                 .show();
     }
 
+    private void ensureGpuProbeStarted() {
+        if (gpuProbeStarted) return;
+        gpuProbeStarted = true;
+        new Thread(() -> {
+            DeviceHardwareInspector.GpuDriverProbe probe = DeviceHardwareInspector.probeGpuDriverViaEgl();
+            mainHandler.post(() -> {
+                if (!isAdded()) return;
+                cachedGpuProbe = probe;
+                if (activeCategory == Category.RENDERER) {
+                    renderActiveView();
+                }
+            });
+        }, "nexora-gpu-probe").start();
+    }
+
     private void showHardwareReportDialog() {
+        ensureGpuProbeStarted();
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(requireContext());
-        String report = "Model: " + hw.deviceModel
-                + "\nAndroid: " + hw.androidRelease + " (API " + hw.androidApiLevel + ")"
-                + "\nCPU Cores: " + hw.cpuCores
-                + "\nPrimary ABI: " + caps.primaryAbi + (caps.is64Bit ? " (64-bit)" : " (32-bit)")
-                + "\nSupported ABIs: " + hw.supportedAbisText
-                + "\nOpenJDK / LWJGL Arch: " + caps.openJdkArch + " / " + caps.lwjglArch
-                + "\nRAM Total / Available: " + hw.totalRamMb + " MB / " + hw.availableRamMb + " MB"
-                + "\nLow-RAM Profile (<=3.5 GB): " + (hw.isLowRamDevice ? "Yes" : "No")
-                + "\nOpenGL ES: " + hw.getGlesLabel()
-                + "\nVulkan 1.1: " + (hw.supportsVulkan11 ? "Supported" : "Unsupported")
-                + "\nAudio Driver: " + OpenAlAudioConfigurator.buildEnv(config.audioEnabled, config.audioBackend, config.audioBufferSize, hw.androidApiLevel >= 27).get("ALSOFT_DRIVERS")
-                + "\nInstalled JRE: " + runtimeManager.getInstalledJavaMajors()
-                + "\nCrash Capture: " + (NexoraApplication.getInstance().getCrashCollector().isCaptureEnabled() ? "ON" : "OFF");
+        EngineRegistry.NativeLibAudit audit = EngineRegistry.auditNativeLibs(requireContext(), hw.primaryAbi);
+        RendererProfileManager.FallbackResolution fallback =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        requireContext(), config.renderer, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Model: ").append(hw.deviceModel)
+                .append("\nAndroid: ").append(hw.androidRelease).append(" (API ").append(hw.androidApiLevel).append(")")
+                .append("\nCPU Cores: ").append(hw.cpuCores)
+                .append("\nPrimary ABI: ").append(caps.primaryAbi).append(caps.is64Bit ? " (64-bit)" : " (32-bit)")
+                .append("\nSupported ABIs: ").append(hw.supportedAbisText)
+                .append("\nOpenJDK / LWJGL Arch: ").append(caps.openJdkArch).append(" / ").append(caps.lwjglArch)
+                .append("\nRAM Total / Available: ").append(hw.totalRamMb).append(" MB / ").append(hw.availableRamMb).append(" MB")
+                .append("\nLow-RAM Profile (<=3.5 GB): ").append(hw.isLowRamDevice ? "Yes" : "No")
+                .append("\nOpenGL ES: ").append(hw.getGlesLabel())
+                .append("\nVulkan: ").append(hw.getVulkanLabel())
+                .append("\nGPU Driver Hint: ").append(hw.getGpuDriverLabel());
+        if (cachedGpuProbe != null && cachedGpuProbe.ok) {
+            sb.append("\nEGL GL_VENDOR: ").append(cachedGpuProbe.vendor)
+                    .append("\nEGL GL_RENDERER: ").append(cachedGpuProbe.renderer)
+                    .append("\nEGL GL_VERSION: ").append(cachedGpuProbe.glVersion);
+        }
+        sb.append("\nActive / Effective Renderer: ").append(config.renderer.name())
+                .append(" -> ").append(fallback.effective.name())
+                .append(fallback.fallbackUsed ? " (fallback)" : "")
+                .append("\nNative Libs (Required): ").append(audit.presentRequired.size()).append("/").append(audit.requiredTotal())
+                .append(" (Missing: ").append(audit.missingRequired.size())
+                .append(", ABI mismatch: ").append(audit.abiMismatched.size()).append(")")
+                .append("\nNative Libs (Optional): ").append(audit.presentOptional.size()).append("/").append(audit.optionalTotal())
+                .append(" (Missing: ").append(audit.missingOptional.size()).append(", non-fatal)");
+        for (LaunchConfig.Renderer r : LaunchConfig.Renderer.values()) {
+            RendererProfileManager.RendererReadiness rr = RendererProfileManager.evaluateRenderer(
+                    requireContext(), r, hw.primaryAbi, hw.glesMajor, hw.supportsVulkan11, true);
+            sb.append("\n  • ").append(r.name()).append(" (").append(rr.libraryFile).append("): ").append(rr.reason);
+        }
+        sb.append("\nAudio Driver: ").append(OpenAlAudioConfigurator.buildEnv(config.audioEnabled, config.audioBackend, config.audioBufferSize, hw.androidApiLevel >= 27).get("ALSOFT_DRIVERS"))
+                .append("\nInstalled JRE: ").append(runtimeManager.getInstalledJavaMajors())
+                .append("\nCrash Capture: ").append(NexoraApplication.getInstance().getCrashCollector().isCaptureEnabled() ? "ON" : "OFF");
+
+        final String report = sb.toString();
         new AlertDialog.Builder(requireContext())
                 .setTitle("Hardware & Environment Report")
                 .setMessage(report)

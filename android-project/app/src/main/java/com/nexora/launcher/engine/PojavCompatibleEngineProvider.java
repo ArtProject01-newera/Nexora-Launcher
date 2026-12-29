@@ -5,6 +5,7 @@ import android.content.Context;
 import com.nexora.launcher.auth.MicrosoftAuthManager;
 import com.nexora.launcher.launch.LaunchConfig;
 import com.nexora.launcher.runtime.AbiDetector;
+import com.nexora.launcher.runtime.DeviceHardwareInspector;
 import com.nexora.launcher.runtime.JavaRuntimeManager;
 
 import java.util.ArrayList;
@@ -79,17 +80,31 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
 
     /**
      * Runs a genuine non-destructive initialization check across every Stage 2 subsystem.
+     * Distinguishes missing required native libraries from optional backends/helpers.
      */
     public InitCheckReport runInitializationDiagnostics(Context context, LaunchConfig config) {
+        DeviceHardwareInspector.HardwareSnapshot hw = DeviceHardwareInspector.inspect(context);
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
         JavaRuntimeManager jrm = new JavaRuntimeManager(context);
         int effectiveJava = config.resolveEffectiveJavaMajor(config.versionId, caps.primaryAbi);
-        RendererProfileManager.RendererSpec rSpec =
-                RendererProfileManager.buildSpec(config, caps.primaryAbi);
+
+        RendererProfileManager.FallbackResolution resolution =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        context, config.renderer, caps.primaryAbi, hw.glesMajor, hw.supportsVulkan11
+                );
+        RendererProfileManager.RendererSpec rSpec = RendererProfileManager.buildSpec(
+                resolution.effective,
+                caps.primaryAbi,
+                config.gl4esNoError,
+                config.zinkLazyDescriptors
+        );
 
         List<String> lines = new ArrayList<>();
         lines.add("ABI: " + caps.primaryAbi + " (OpenJDK arch=" + caps.openJdkArch
-                + ", LWJGL arch=" + caps.lwjglArch + ", Vulkan1.1=" + caps.supportsVulkan11 + ")");
+                + ", LWJGL arch=" + caps.lwjglArch
+                + ", GLES=" + hw.getGlesLabel()
+                + ", Vulkan=" + hw.getVulkanLabel()
+                + ", Driver=" + hw.getGpuDriverLabel() + ")");
 
         JavaRuntimeManager.RuntimeEntry activeRt = jrm.resolveRuntimeEntry(config, config.versionId);
         boolean javaOk = activeRt != null && activeRt.complete && activeRt.compatibleWithDevice;
@@ -98,10 +113,14 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
                 + " (" + (activeRt != null ? activeRt.abiLabel : caps.primaryAbi) + ")"
                 + ": " + (javaOk ? "READY" : "MISSING " + (activeRt != null ? activeRt.missingFiles : jrm.getMissingRuntimeFiles(effectiveJava))));
 
-        boolean rendererCompat = RendererProfileManager.isRendererCompatible(
-                config.renderer, caps.primaryAbi, caps.supportsVulkan11);
-        lines.add("Renderer " + config.renderer.name() + " (" + rSpec.licenseSpdx + "): "
-                + (rendererCompat ? "ENV READY (" + rSpec.lwjglOpenGlLibName + ")" : "INCOMPATIBLE WITH ABI/GPU"));
+        boolean rendererReady = resolution.effectiveReadiness != null && resolution.effectiveReadiness.isReady();
+        if (resolution.fallbackUsed) {
+            lines.add("Renderer Fallback: " + resolution.reason);
+        }
+        lines.add("Renderer " + resolution.effective.name() + " (" + rSpec.licenseSpdx + "): "
+                + (rendererReady
+                        ? "READY (" + rSpec.lwjglOpenGlLibName + ")"
+                        : (resolution.effectiveReadiness != null ? resolution.effectiveReadiness.reason : "NOT READY")));
 
         Map<String, String> audioEnv = OpenAlAudioConfigurator.buildEnv(
                 config.audioEnabled,
@@ -113,18 +132,25 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
                 + audioEnv.get("ALSOFT_DRIVERS")
                 + ", buffer=" + (audioEnv.get("ALSOFT_PERIOD_SIZE") != null ? audioEnv.get("ALSOFT_PERIOD_SIZE") : "off"));
 
-        List<String> loadOrder = NativeLibraryLoader.defaultLoadOrder(rSpec.nativeLibName);
-        List<NativeLibraryLoader.LoadResult> loadResults = NativeLibraryLoader.loadOrdered(context, loadOrder);
-        boolean allLibsLoaded = true;
+        EngineRegistry.NativeLibAudit libAudit = EngineRegistry.auditNativeLibs(context, caps.primaryAbi);
+        lines.add("Native Libs Audit (" + caps.primaryAbi + "): Required missing="
+                + libAudit.missingRequired.size()
+                + ", ABI mismatch=" + libAudit.abiMismatched.size()
+                + ", Optional missing=" + libAudit.missingOptional.size());
+
+        List<NativeLibraryLoader.LoadSpec> loadOrder = NativeLibraryLoader.defaultLoadSpecs(rSpec.nativeLibName);
+        List<NativeLibraryLoader.LoadResult> loadResults = NativeLibraryLoader.loadOrderedSpecs(context, loadOrder);
+        boolean allRequiredLibsLoaded = !libAudit.hasFatalIssues();
         for (NativeLibraryLoader.LoadResult r : loadResults) {
-            if (r.status != NativeLibraryLoader.Status.LOADED) {
-                allLibsLoaded = false;
+            if (r.status != NativeLibraryLoader.Status.LOADED && !r.optional) {
+                allRequiredLibsLoaded = false;
             }
-            lines.add("lib" + r.libraryName + ".so: " + r.status.name() + " (" + r.detail + ")");
+            String tag = r.optional ? " [OPTIONAL]" : " [REQUIRED]";
+            lines.add("lib" + r.libraryName + ".so" + tag + ": " + r.status.name() + " (" + r.detail + ")");
         }
 
-        boolean ready = javaOk && rendererCompat && allLibsLoaded;
-        return new InitCheckReport(ready, caps.primaryAbi, caps.openJdkArch, caps.supportsVulkan11, lines);
+        boolean ready = javaOk && rendererReady && allRequiredLibsLoaded;
+        return new InitCheckReport(ready, caps.primaryAbi, caps.openJdkArch, hw.supportsVulkan11, lines);
     }
 
     @Override

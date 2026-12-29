@@ -50,5 +50,10 @@ public class DownloadsFragment extends Fragment {
                 ((MainActivity) getActivity()).navigateToTab(R.id.nav_versions);
             }
         });
+        view.findViewById(R.id.btn_downloads_open_tasks).setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openTasksScreen();
+            }
+        });
     }
 }

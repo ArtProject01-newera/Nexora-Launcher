@@ -33,6 +33,21 @@ public class GameEnvironmentBuilder {
             File nativeLibDir,
             File cacheDir
     ) {
+        return buildEnvironment(config, caps, profile, javaHomeDir, gameRootDir, nativeLibDir, cacheDir,
+                config != null && config.renderer != null ? config.renderer : LaunchConfig.Renderer.GL4ES, 0);
+    }
+
+    public static Map<String, String> buildEnvironment(
+            LaunchConfig config,
+            AbiDetector.DeviceCapabilities caps,
+            MicrosoftAuthManager.MinecraftProfile profile,
+            File javaHomeDir,
+            File gameRootDir,
+            File nativeLibDir,
+            File cacheDir,
+            LaunchConfig.Renderer effectiveRenderer,
+            int glesMajor
+    ) {
         Map<String, String> env = new LinkedHashMap<>();
         String jrePath = javaHomeDir.getAbsolutePath();
         String gamePath = gameRootDir.getAbsolutePath();
@@ -104,9 +119,24 @@ public class GameEnvironmentBuilder {
             env.put("NEXORA_AUTH_MODE", isMicrosoftVerified ? "microsoft" : "offline");
         }
 
-        // OpenGL renderer variables (applying user renderer tuning)
-        RendererProfileManager.RendererSpec rendererSpec =
-                RendererProfileManager.buildSpec(config, caps.primaryAbi);
+        // OpenGL renderer variables (applying effective fallback renderer & tuning)
+        LaunchConfig.Renderer reqRenderer = config.renderer != null ? config.renderer : LaunchConfig.Renderer.GL4ES;
+        LaunchConfig.Renderer effRenderer = effectiveRenderer != null ? effectiveRenderer : reqRenderer;
+        boolean fallbackUsed = effRenderer != reqRenderer;
+        env.put("NEXORA_REQUESTED_RENDERER", reqRenderer.name());
+        env.put("NEXORA_EFFECTIVE_RENDERER", effRenderer.name());
+        env.put("NEXORA_RENDERER_FALLBACK_USED", String.valueOf(fallbackUsed));
+        env.put("NEXORA_VULKAN_SUPPORTED", String.valueOf(caps.supportsVulkan11));
+        if (glesMajor > 0) {
+            env.put("NEXORA_GLES_VERSION", String.valueOf(glesMajor));
+        }
+
+        RendererProfileManager.RendererSpec rendererSpec = RendererProfileManager.buildSpec(
+                effRenderer,
+                caps.primaryAbi,
+                config.gl4esNoError,
+                config.zinkLazyDescriptors
+        );
         env.putAll(rendererSpec.envVars);
 
         // OpenAL Soft audio variables
@@ -133,10 +163,29 @@ public class GameEnvironmentBuilder {
             File nativeLibDir,
             File cacheDir
     ) {
+        return buildJvmArguments(config, caps, gameRootDir, nativeLibDir, cacheDir,
+                config != null && config.renderer != null ? config.renderer : LaunchConfig.Renderer.GL4ES);
+    }
+
+    public static List<String> buildJvmArguments(
+            LaunchConfig config,
+            AbiDetector.DeviceCapabilities caps,
+            File gameRootDir,
+            File nativeLibDir,
+            File cacheDir,
+            LaunchConfig.Renderer effectiveRenderer
+    ) {
         int heapMb = clampRamForAbi(config.allocatedRamMb, caps.primaryAbi);
         int minHeapMb = Math.max(LaunchConfig.MIN_HEAP_FLOOR_MB, Math.min(config.minRamMb, heapMb));
-        RendererProfileManager.RendererSpec rendererSpec =
-                RendererProfileManager.buildSpec(config, caps.primaryAbi);
+        LaunchConfig.Renderer effRenderer = effectiveRenderer != null
+                ? effectiveRenderer
+                : (config.renderer != null ? config.renderer : LaunchConfig.Renderer.GL4ES);
+        RendererProfileManager.RendererSpec rendererSpec = RendererProfileManager.buildSpec(
+                effRenderer,
+                caps.primaryAbi,
+                config.gl4esNoError,
+                config.zinkLazyDescriptors
+        );
 
         List<String> args = new ArrayList<>();
         args.add("-Xms" + minHeapMb + "M");

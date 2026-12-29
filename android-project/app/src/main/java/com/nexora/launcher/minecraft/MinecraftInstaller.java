@@ -43,14 +43,31 @@ public class MinecraftInstaller {
         void onProgress(String phase, String currentItem, int completedSteps, int totalSteps);
     }
 
+    public interface DetailedProgressListener {
+        void onDetailedProgress(
+                String stage,
+                String fileName,
+                int completedSteps,
+                int totalSteps,
+                long fileBytesReceived,
+                long fileBytesTotal,
+                long speedBytesPerSec,
+                String verifyStatus
+        );
+    }
+
     private final ResumableDownloader downloader;
     private final MinecraftFileManager fileManager;
     private final InstalledVersionStore installedStore;
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
     public MinecraftInstaller(MinecraftFileManager fileManager) {
+        this(fileManager, new ResumableDownloader());
+    }
+
+    public MinecraftInstaller(MinecraftFileManager fileManager, ResumableDownloader downloader) {
         this.fileManager = fileManager;
-        this.downloader = new ResumableDownloader();
+        this.downloader = downloader != null ? downloader : new ResumableDownloader();
         this.installedStore = new InstalledVersionStore(fileManager);
     }
 
@@ -66,6 +83,27 @@ public class MinecraftInstaller {
             AtomicBoolean cancelFlag,
             ProgressListener listener
     ) throws IOException {
+        return installVersion(versionJson, cancelFlag, (stage, fileName, done, total, received, expected, speed, verify) -> {
+            if (listener != null) {
+                String label = expected > 0 && received > 0 && "Downloading".equals(stage)
+                        ? (fileName + " (" + (received / 1024) + " / " + (Math.max(expected, received) / 1024) + " KB)")
+                        : fileName;
+                listener.onProgress(stage, label, done, total);
+            }
+        });
+    }
+
+    public InstallSummary installVersion(
+            JsonObject versionJson,
+            AtomicBoolean cancelFlag,
+            DetailedProgressListener listener
+    ) throws IOException {
+        if (versionJson == null || !versionJson.has("id")) {
+            throw new IOException("Invalid Minecraft version JSON: missing 'id'.");
+        }
+        if (!versionJson.has("downloads") || !versionJson.getAsJsonObject("downloads").has("client")) {
+            throw new IOException("Invalid Minecraft version JSON: missing 'downloads.client'.");
+        }
         fileManager.ensureDirectoryStructure();
 
         String id = versionJson.get("id").getAsString();
@@ -86,7 +124,7 @@ public class MinecraftInstaller {
         }
 
         JsonObject clientArtifact = versionJson.getAsJsonObject("downloads").getAsJsonObject("client");
-        JsonArray libraries = versionJson.getAsJsonArray("libraries");
+        JsonArray libraries = versionJson.has("libraries") ? versionJson.getAsJsonArray("libraries") : new JsonArray();
         boolean hasLogging = versionJson.has("logging")
                 && versionJson.getAsJsonObject("logging").has("client")
                 && versionJson.getAsJsonObject("logging").getAsJsonObject("client").has("file");
@@ -102,46 +140,35 @@ public class MinecraftInstaller {
                     .getAsJsonObject("client").getAsJsonObject("file");
             String logId = logFileObj.get("id").getAsString();
             String logUrl = logFileObj.get("url").getAsString();
-            String logSha1 = logFileObj.get("sha1").getAsString();
+            String logSha1 = logFileObj.has("sha1") ? logFileObj.get("sha1").getAsString() : "";
             long logSize = logFileObj.has("size") ? logFileObj.get("size").getAsLong() : -1L;
 
             File logConfigsDir = new File(fileManager.getAssetsDir(), "log_configs");
             File logTarget = new File(logConfigsDir, logId);
             assertConfined(logConfigsDir, logTarget);
-            emit(listener, "Logging Config", logId, done, totalSteps);
-            recordOutcome(summary, downloader.downloadVerified(logUrl, logTarget, logSha1, logSize, cancelFlag, null));
+
+            downloadArtifactWithProgress(
+                    logUrl, logTarget, logSha1, logSize, cancelFlag, listener, done, totalSteps, logId
+            );
             summary.loggingConfigInstalled = true;
             done++;
         }
 
         // Step 3: Client JAR
         File clientJar = new File(versionDir, id + ".jar");
-        String clientSha1 = clientArtifact.get("sha1").getAsString();
+        String clientUrl = clientArtifact.get("url").getAsString();
+        String clientSha1 = clientArtifact.has("sha1") ? clientArtifact.get("sha1").getAsString() : "";
         long clientSize = clientArtifact.has("size") ? clientArtifact.get("size").getAsLong() : -1L;
-        final int stepDoneBeforeJar = done;
-        final int stepTotalForJar = totalSteps;
-        emit(listener, "Client JAR", id + ".jar", done, totalSteps);
-        recordOutcome(
-                summary,
-                downloader.downloadVerified(
-                        clientArtifact.get("url").getAsString(),
-                        clientJar,
-                        clientSha1,
-                        clientSize,
-                        cancelFlag,
-                        (received, total) -> emit(
-                                listener,
-                                "Client JAR",
-                                id + ".jar (" + (received / 1024) + " / " + (Math.max(total, received) / 1024) + " KB)",
-                                stepDoneBeforeJar,
-                                stepTotalForJar
-                        )
-                )
-        );
+        recordOutcome(summary, downloadArtifactWithProgress(
+                clientUrl, clientJar, clientSha1, clientSize, cancelFlag, listener, done, totalSteps, id + ".jar"
+        ));
         done++;
 
         // Step 4: Libraries filtered for Android/Linux
         for (JsonElement el : libraries) {
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new ResumableDownloader.InterruptedIOExceptionWrapper("Download paused/cancelled.");
+            }
             JsonObject lib = el.getAsJsonObject();
             if (!MinecraftRuleEvaluator.isLibraryAllowedForAndroid(lib) || !lib.has("downloads")) {
                 done++;
@@ -152,13 +179,14 @@ public class MinecraftInstaller {
                 JsonObject art = downloads.getAsJsonObject("artifact");
                 String relPath = art.get("path").getAsString();
                 String libUrl = art.get("url").getAsString();
-                String libSha1 = art.get("sha1").getAsString();
+                String libSha1 = art.has("sha1") ? art.get("sha1").getAsString() : "";
                 long libSize = art.has("size") ? art.get("size").getAsLong() : -1L;
                 File target = new File(fileManager.getLibrariesDir(), relPath);
                 assertConfined(fileManager.getLibrariesDir(), target);
 
-                emit(listener, "Libraries", target.getName(), done, totalSteps);
-                recordOutcome(summary, downloader.downloadVerified(libUrl, target, libSha1, libSize, cancelFlag, null));
+                recordOutcome(summary, downloadArtifactWithProgress(
+                        libUrl, target, libSha1, libSize, cancelFlag, listener, done, totalSteps, target.getName()
+                ));
                 summary.librariesVerified++;
             }
             done++;
@@ -169,14 +197,16 @@ public class MinecraftInstaller {
             JsonObject idx = versionJson.getAsJsonObject("assetIndex");
             String idxId = idx.get("id").getAsString();
             String idxUrl = idx.get("url").getAsString();
-            String idxSha1 = idx.get("sha1").getAsString();
+            String idxSha1 = idx.has("sha1") ? idx.get("sha1").getAsString() : "";
             long idxSize = idx.has("size") ? idx.get("size").getAsLong() : -1L;
 
             File indexesDir = new File(fileManager.getAssetsDir(), "indexes");
             File indexFile = new File(indexesDir, idxId + ".json");
             assertConfined(indexesDir, indexFile);
-            emit(listener, "Asset Index", idxId + ".json", done, totalSteps);
-            recordOutcome(summary, downloader.downloadVerified(idxUrl, indexFile, idxSha1, idxSize, cancelFlag, null));
+
+            recordOutcome(summary, downloadArtifactWithProgress(
+                    idxUrl, indexFile, idxSha1, idxSize, cancelFlag, listener, done, totalSteps, idxId + ".json"
+            ));
             done++;
 
             JsonObject indexJson;
@@ -187,8 +217,12 @@ public class MinecraftInstaller {
                 JsonObject objects = indexJson.getAsJsonObject("objects");
                 totalSteps += objects.size();
                 File objectsRoot = new File(fileManager.getAssetsDir(), "objects");
+                long[] lastEmitMs = new long[]{0L};
 
                 for (Map.Entry<String, JsonElement> entry : objects.entrySet()) {
+                    if (cancelFlag != null && cancelFlag.get()) {
+                        throw new ResumableDownloader.InterruptedIOExceptionWrapper("Download paused/cancelled.");
+                    }
                     JsonObject obj = entry.getValue().getAsJsonObject();
                     String hash = obj.get("hash").getAsString();
                     long objSize = obj.has("size") ? obj.get("size").getAsLong() : -1L;
@@ -197,17 +231,37 @@ public class MinecraftInstaller {
                     File target = new File(objectsRoot, relObj);
                     assertConfined(objectsRoot, target);
 
-                    if (summary.assetsVerified % 25 == 0) {
-                        emit(listener, "Assets", entry.getKey(), done, totalSteps);
+                    long now = System.currentTimeMillis();
+                    boolean shouldEmit = summary.assetsVerified == 0 || (now - lastEmitMs[0]) >= 200L;
+                    if (shouldEmit) {
+                        lastEmitMs[0] = now;
+                        emitDetailed(listener, "Downloading", entry.getKey(), done, totalSteps, 0L, objSize, 0L, "Checking SHA-1");
                     }
-                    recordOutcome(summary, downloader.downloadVerified(objUrl, target, hash, objSize, cancelFlag, null));
+                    ResumableDownloader.Outcome outcome = downloader.downloadVerified(
+                            objUrl, target, hash, objSize, cancelFlag, null,
+                            shouldEmit ? name -> emitDetailed(listener, "Verifying", entry.getKey(), done, totalSteps, objSize, objSize, 0L, "Verifying SHA-1...") : null
+                    );
+                    recordOutcome(summary, outcome);
                     summary.assetsVerified++;
                     done++;
                 }
             }
         }
 
-        // Step 7: Mark installed
+        // Step 7: Final integrity gate before marking version installed
+        emitDetailed(listener, "Installing", id + ".jar", totalSteps, totalSteps, clientSize, clientSize, 0L, "Finalizing...");
+        if (!versionJsonFile.exists() || !clientJar.exists() || clientJar.length() <= 0L) {
+            throw new IOException("Installation incomplete for " + id + ": missing verified client files.");
+        }
+        String finalClientSha1 = computeSha1(clientJar);
+        if (!clientSha1.equalsIgnoreCase(finalClientSha1)) {
+            //noinspection ResultOfMethodCallIgnored
+            clientJar.delete();
+            throw new ResumableDownloader.Sha1MismatchException(
+                    clientJar.getName(), clientSha1, finalClientSha1, clientUrl, 1
+            );
+        }
+
         InstalledVersionStore.InstallRecord rec = new InstalledVersionStore.InstallRecord();
         rec.versionId = id;
         rec.clientSha1 = clientSha1;
@@ -220,8 +274,59 @@ public class MinecraftInstaller {
         rec.installedAtEpochMs = System.currentTimeMillis();
         installedStore.markInstalled(rec);
 
-        emit(listener, "Completed", id + " installed and SHA-1 verified", totalSteps, totalSteps);
+        emitDetailed(listener, "Completed", id + ".jar", totalSteps, totalSteps, clientSize, clientSize, 0L, "SHA-1 Verified");
         return summary;
+    }
+
+    private ResumableDownloader.Outcome downloadArtifactWithProgress(
+            String url,
+            File target,
+            String sha1,
+            long expectedSize,
+            AtomicBoolean cancelFlag,
+            DetailedProgressListener listener,
+            final int doneSteps,
+            final int totalSteps,
+            final String displayFileName
+    ) throws IOException {
+        emitDetailed(listener, "Downloading", displayFileName, doneSteps, totalSteps, 0L, expectedSize, 0L, "Pending SHA-1");
+        final long startMs = System.currentTimeMillis();
+        final long[] lastEmitMs = new long[]{0L};
+        final long[] lastBytes = new long[]{0L};
+        final long[] lastSampleMs = new long[]{startMs};
+
+        ResumableDownloader.Outcome outcome = downloader.downloadVerified(
+                url,
+                target,
+                sha1,
+                expectedSize,
+                cancelFlag,
+                (received, total) -> {
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmitMs[0] < 180L && received < total) {
+                        return;
+                    }
+                    long dt = Math.max(1L, now - lastSampleMs[0]);
+                    long db = Math.max(0L, received - lastBytes[0]);
+                    long speed = (db * 1000L) / dt;
+                    lastEmitMs[0] = now;
+                    lastSampleMs[0] = now;
+                    lastBytes[0] = received;
+                    emitDetailed(listener, "Downloading", displayFileName, doneSteps, totalSteps,
+                            received, total, speed, "Pending SHA-1");
+                },
+                name -> emitDetailed(listener, "Verifying", displayFileName, doneSteps, totalSteps,
+                        expectedSize > 0 ? expectedSize : target.length(), expectedSize, 0L, "Verifying SHA-1...")
+        );
+
+        String verifyMsg = outcome == ResumableDownloader.Outcome.SKIPPED_CACHED
+                ? "SHA-1 Verified (cached)"
+                : (outcome == ResumableDownloader.Outcome.RESUMED_AND_COMPLETED
+                        ? "SHA-1 Verified (resumed)"
+                        : "SHA-1 Verified");
+        emitDetailed(listener, "Verifying", displayFileName, doneSteps + 1, totalSteps,
+                Math.max(0L, target.length()), expectedSize, 0L, verifyMsg);
+        return outcome;
     }
 
     private void recordOutcome(InstallSummary summary, ResumableDownloader.Outcome outcome) {
@@ -234,9 +339,28 @@ public class MinecraftInstaller {
         }
     }
 
-    private void emit(ProgressListener listener, String phase, String item, int done, int total) {
+    private void emitDetailed(
+            DetailedProgressListener listener,
+            String stage,
+            String fileName,
+            int done,
+            int total,
+            long received,
+            long expected,
+            long speedBps,
+            String verifyStatus
+    ) {
         if (listener != null) {
-            listener.onProgress(phase, item, done, Math.max(1, total));
+            listener.onDetailedProgress(
+                    stage,
+                    fileName != null ? fileName : "",
+                    done,
+                    Math.max(1, total),
+                    Math.max(0L, received),
+                    expected,
+                    Math.max(0L, speedBps),
+                    verifyStatus != null ? verifyStatus : ""
+            );
         }
     }
 

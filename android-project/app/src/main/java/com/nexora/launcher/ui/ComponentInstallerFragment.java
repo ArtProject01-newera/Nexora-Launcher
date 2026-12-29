@@ -87,6 +87,7 @@ public class ComponentInstallerFragment extends Fragment {
     private LinearLayout btnInstallAll;
     private TextView txtBtnInstallTitle;
     private TextView txtBtnInstallSub;
+    private MaterialButton btnOpenTasks;
     private MaterialButton btnRescan;
     private MaterialButton btnCancel;
     private RecyclerView recyclerComponents;
@@ -144,6 +145,7 @@ public class ComponentInstallerFragment extends Fragment {
         btnInstallAll = view.findViewById(R.id.btn_install_all);
         txtBtnInstallTitle = view.findViewById(R.id.txt_btn_install_title);
         txtBtnInstallSub = view.findViewById(R.id.txt_btn_install_sub);
+        btnOpenTasks = view.findViewById(R.id.btn_open_tasks);
         btnRescan = view.findViewById(R.id.btn_rescan_components);
         btnCancel = view.findViewById(R.id.btn_cancel_install);
         recyclerComponents = view.findViewById(R.id.recycler_components);
@@ -213,6 +215,12 @@ public class ComponentInstallerFragment extends Fragment {
     }
 
     private void bindClickListeners(Context appContext) {
+        btnOpenTasks.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openTasksScreen();
+            }
+        });
+
         btnRescan.setOnClickListener(v -> {
             if (!isInstalling && !isScanning) {
                 reviewingDetailsAfterComplete = false;
@@ -464,8 +472,11 @@ public class ComponentInstallerFragment extends Fragment {
     }
 
     private void applyHeaderForMode() {
+        if (btnOpenTasks != null) {
+            btnOpenTasks.setVisibility(MODE_MANAGE.equals(mode) ? View.VISIBLE : View.GONE);
+        }
         if (MODE_REPAIR.equals(mode)) {
-            txtInstallerTitle.setText("Repair Components");
+            txtInstallerTitle.setText("Repair Runtime");
             txtInstallerModeBadge.setText("PERBAIKAN WAJIB");
             txtInstallerModeBadge.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_warning));
             txtInstallerSubtitle.setText("Komponen yang hilang atau rusak terdeteksi. Komponen valid tetap aman dan tidak akan diunduh ulang.");
@@ -480,7 +491,7 @@ public class ComponentInstallerFragment extends Fragment {
             txtInstallerTitle.setText("Component Installer");
             txtInstallerModeBadge.setText("TERVERIFIKASI");
             txtInstallerModeBadge.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_ok));
-            txtInstallerSubtitle.setText("Kelola dan periksa integritas komponen runtime NEXORA Launcher.");
+            txtInstallerSubtitle.setText("Kelola, perbaiki runtime, dan periksa integritas komponen tanpa mengunduh ulang file valid.");
             bannerRepairMode.setVisibility(View.GONE);
         }
     }
@@ -660,6 +671,7 @@ public class ComponentInstallerFragment extends Fragment {
         boolean actionable = ComponentInstallerManager.hasAnyActionableComponent(states);
         boolean hasRemotePending = hasPendingRemote(states);
 
+        boolean hasRepairNeeded = hasRepairableComponents(states);
         if (isInstalling) {
             btnInstallAll.setEnabled(false);
             txtBtnInstallTitle.setText("MEMPROSES");
@@ -677,10 +689,14 @@ public class ComponentInstallerFragment extends Fragment {
             btnInstallAll.setEnabled(true);
             txtBtnInstallTitle.setText("PASANG OFFLINE");
             txtBtnInstallSub.setText("Dari paket APK · Tanpa internet");
-        } else if (MODE_REPAIR.equals(mode) && actionable && hasRemotePending && online) {
+        } else if ((MODE_REPAIR.equals(mode) || hasRepairNeeded) && actionable && hasRemotePending && online) {
             btnInstallAll.setEnabled(true);
-            txtBtnInstallTitle.setText("PERBAIKI SEKARANG");
-            txtBtnInstallSub.setText(ComponentDownloadManager.formatBytes(downloadBytes) + " · HTTPS + SHA-256");
+            txtBtnInstallTitle.setText("PERBAIKI RUNTIME");
+            txtBtnInstallSub.setText(ComponentDownloadManager.formatBytes(downloadBytes) + " · Hanya yg rusak/hilang");
+        } else if (installedCount > 0 && actionable && hasRemotePending && online) {
+            btnInstallAll.setEnabled(true);
+            txtBtnInstallTitle.setText("UNDUH YG HILANG");
+            txtBtnInstallSub.setText(ComponentDownloadManager.formatBytes(downloadBytes) + " · File valid dilewati");
         } else if (actionable && hasRemotePending && online) {
             btnInstallAll.setEnabled(true);
             txtBtnInstallTitle.setText("DOWNLOAD & INSTALL");
@@ -718,6 +734,16 @@ public class ComponentInstallerFragment extends Fragment {
         if (states == null) return false;
         for (ComponentInstallerManager.ComponentState st : states) {
             if (st.spec.supportedOnAbi && st.status != ComponentInstallerManager.Status.INSTALLED && st.isRemoteDownload()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasRepairableComponents(List<ComponentInstallerManager.ComponentState> states) {
+        if (states == null) return false;
+        for (ComponentInstallerManager.ComponentState st : states) {
+            if (st.spec.supportedOnAbi && st.repairNeeded) {
                 return true;
             }
         }

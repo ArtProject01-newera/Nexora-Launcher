@@ -1,17 +1,21 @@
 package com.nexora.launcher;
 
+import com.nexora.launcher.engine.EngineRegistry;
 import com.nexora.launcher.engine.GameEnvironmentBuilder;
 import com.nexora.launcher.engine.OpenAlAudioConfigurator;
 import com.nexora.launcher.engine.RendererProfileManager;
 import com.nexora.launcher.launch.LaunchConfig;
 import com.nexora.launcher.runtime.AbiDetector;
+import com.nexora.launcher.runtime.DeviceHardwareInspector;
 
 import org.junit.Test;
 
 import java.io.File;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -87,6 +91,98 @@ public class EngineStage2Test {
     }
 
     @Test
+    public void selectsAutomaticFallbackRendererInPriorityOrder() {
+        Set<LaunchConfig.Renderer> gl4esOnly = EnumSet.of(LaunchConfig.Renderer.GL4ES);
+        assertEquals(
+                LaunchConfig.Renderer.GL4ES,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.ANGLE, "arm64-v8a", true, 3, gl4esOnly, false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.GL4ES,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.ZINK, "armeabi-v7a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.GL4ES, LaunchConfig.Renderer.ZINK), false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.GL4ES,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.ZINK, "arm64-v8a", false, 3,
+                        EnumSet.of(LaunchConfig.Renderer.GL4ES, LaunchConfig.Renderer.ZINK), false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.ZINK,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.ZINK, "arm64-v8a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.GL4ES, LaunchConfig.Renderer.ZINK), false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.GL4ES,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.VIRGL, "arm64-v8a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.GL4ES, LaunchConfig.Renderer.VIRGL), false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.VIRGL,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.VIRGL, "arm64-v8a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.GL4ES, LaunchConfig.Renderer.VIRGL), true)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.ANGLE,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.GL4ES, "arm64-v8a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.ANGLE, LaunchConfig.Renderer.ZINK), false)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.ZINK,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.GL4ES, "arm64-v8a", true, 3,
+                        EnumSet.of(LaunchConfig.Renderer.ZINK, LaunchConfig.Renderer.VIRGL), true)
+        );
+        assertEquals(
+                LaunchConfig.Renderer.GL4ES,
+                RendererProfileManager.selectFallbackRenderer(
+                        LaunchConfig.Renderer.ANGLE, "armeabi-v7a", false, 2,
+                        EnumSet.noneOf(LaunchConfig.Renderer.class), false)
+        );
+    }
+
+    @Test
+    public void reportsHonestReadinessAndClassifiesRequiredVsOptionalLibs() {
+        RendererProfileManager.RendererReadiness zinkArmv7 =
+                RendererProfileManager.evaluateRenderer(null, LaunchConfig.Renderer.ZINK, "armeabi-v7a", 3, true, true);
+        assertEquals(RendererProfileManager.ReadinessStatus.NOT_COMPATIBLE, zinkArmv7.status);
+        assertFalse(zinkArmv7.isReady());
+
+        RendererProfileManager.RendererReadiness zinkNoVk =
+                RendererProfileManager.evaluateRenderer(null, LaunchConfig.Renderer.ZINK, "arm64-v8a", 3, false, true);
+        assertEquals(RendererProfileManager.ReadinessStatus.NOT_COMPATIBLE, zinkNoVk.status);
+
+        RendererProfileManager.RendererReadiness angleMissing =
+                RendererProfileManager.evaluateRenderer(null, LaunchConfig.Renderer.ANGLE, "arm64-v8a", 3, true, true);
+        assertEquals(RendererProfileManager.ReadinessStatus.NOT_INSTALLED, angleMissing.status);
+        assertFalse(angleMissing.isReady());
+
+        RendererProfileManager.RendererReadiness virglGles2 =
+                RendererProfileManager.evaluateRenderer(null, LaunchConfig.Renderer.VIRGL, "armeabi-v7a", 2, false, true);
+        assertEquals(RendererProfileManager.ReadinessStatus.NOT_COMPATIBLE, virglGles2.status);
+
+        assertTrue(EngineRegistry.isRequiredLibrary("libgl4es_114.so"));
+        assertTrue(EngineRegistry.isRequiredLibrary("libpojavexec.so"));
+        assertTrue(EngineRegistry.isRequiredLibrary("libopenal.so"));
+        assertTrue(EngineRegistry.isRequiredLibrary("liblwjgl.so"));
+        assertTrue(EngineRegistry.isRequiredLibrary("liblwjgl_nanovg.so"));
+        assertFalse(EngineRegistry.isOptionalLibrary("libgl4es_114.so"));
+
+        assertTrue(EngineRegistry.isOptionalLibrary("libEGL_angle.so"));
+        assertTrue(EngineRegistry.isOptionalLibrary("libOSMesa.so"));
+        assertTrue(EngineRegistry.isOptionalLibrary("libc++_shared.so"));
+        assertTrue(EngineRegistry.isOptionalLibrary("libunpack200.so"));
+        assertFalse(EngineRegistry.isRequiredLibrary("libEGL_angle.so"));
+    }
+
+    @Test
     public void configuresOpenAlAudioEnvironment() {
         Map<String, String> enabled = OpenAlAudioConfigurator.buildEnv(true, false);
         assertEquals("opensl", enabled.get("ALSOFT_DRIVERS"));
@@ -101,23 +197,49 @@ public class EngineStage2Test {
         );
         LaunchConfig cfg = new LaunchConfig();
         cfg.allocatedRamMb = 4096;
-        cfg.renderer = LaunchConfig.Renderer.GL4ES;
+        cfg.renderer = LaunchConfig.Renderer.ZINK;
         cfg.javaMajor = 17;
         cfg.audioEnabled = true;
 
         Map<String, String> env = GameEnvironmentBuilder.buildEnvironment(
-                cfg, armv7, null, new File("/jre"), new File("/mc"), new File("/native"), new File("/cache")
+                cfg, armv7, null, new File("/jre"), new File("/mc"), new File("/native"), new File("/cache"),
+                LaunchConfig.Renderer.GL4ES, 3
         );
         assertEquals("2048", env.get("NEXORA_RAM_MB"));
         assertEquals("opengles2", env.get("POJAV_RENDERER"));
         assertEquals("oboe,opensl", env.get("ALSOFT_DRIVERS"));
         assertEquals("armeabi-v7a", env.get("NEXORA_ABI"));
+        assertEquals("ZINK", env.get("NEXORA_REQUESTED_RENDERER"));
+        assertEquals("GL4ES", env.get("NEXORA_EFFECTIVE_RENDERER"));
+        assertEquals("true", env.get("NEXORA_RENDERER_FALLBACK_USED"));
+        assertEquals("3", env.get("NEXORA_GLES_VERSION"));
+        assertEquals("false", env.get("NEXORA_VULKAN_SUPPORTED"));
 
         List<String> args = GameEnvironmentBuilder.buildJvmArguments(
-                cfg, armv7, new File("/mc"), new File("/native"), new File("/cache")
+                cfg, armv7, new File("/mc"), new File("/native"), new File("/cache"),
+                LaunchConfig.Renderer.GL4ES
         );
         assertTrue(args.contains("-Xmx2048M"));
         assertTrue(args.contains("-Dorg.lwjgl.opengl.libname=libgl4es_114.so"));
         assertTrue(args.contains("-Dorg.lwjgl.openal.libname=libopenal.so"));
+    }
+
+    @Test
+    public void decodesVulkanVersionLabelsCorrectly() {
+        DeviceHardwareInspector.HardwareSnapshot vk13 = new DeviceHardwareInspector.HardwareSnapshot(
+                "arm64-v8a", true, "[arm64-v8a]", 6144, 3072, false,
+                3, 2, true, true, 0x403000, 1, "Adreno",
+                33, "13", "Test Phone", 8
+        );
+        assertEquals("Vulkan 1.3 (L1)", vk13.getVulkanLabel());
+        assertEquals("Adreno", vk13.getGpuDriverLabel());
+
+        DeviceHardwareInspector.HardwareSnapshot noVk = new DeviceHardwareInspector.HardwareSnapshot(
+                "armeabi-v7a", false, "[armeabi-v7a]", 2048, 900, true,
+                3, 0, false, false, 0, -1, "",
+                21, "5.0", "Old Phone", 4
+        );
+        assertEquals("Unavailable", noVk.getVulkanLabel());
+        assertEquals("Default Android EGL", noVk.getGpuDriverLabel());
     }
 }

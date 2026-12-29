@@ -10,6 +10,7 @@ import com.nexora.launcher.engine.MinecraftEngineProvider;
 import com.nexora.launcher.engine.PojavCompatibleEngineProvider;
 import com.nexora.launcher.engine.RendererProfileManager;
 import com.nexora.launcher.runtime.AbiDetector;
+import com.nexora.launcher.runtime.DeviceHardwareInspector;
 import com.nexora.launcher.runtime.JavaRuntimeManager;
 
 import java.io.File;
@@ -18,7 +19,7 @@ import java.util.Map;
 
 /**
  * Bridge contract for PojavLauncher/LWJGL3 native execution, OpenGL renderer selection,
- * OpenAL Soft audio initialization, and real environment/JVM arg construction.
+ * automatic fallback resolution, OpenAL Soft audio initialization, and real environment/JVM arg construction.
  */
 public class LwjglBridge {
 
@@ -31,6 +32,7 @@ public class LwjglBridge {
     }
 
     public PreflightResult validateBeforeLaunch(LaunchConfig config) {
+        DeviceHardwareInspector.HardwareSnapshot hw = DeviceHardwareInspector.inspect(context);
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
         int effectiveJava = config.resolveEffectiveJavaMajor(config.versionId, caps.primaryAbi);
         if (!JavaRuntimeManager.isJavaSupportedOnAbi(effectiveJava, caps.primaryAbi)) {
@@ -38,11 +40,16 @@ public class LwjglBridge {
                     "Java " + effectiveJava + " is not supported on ABI " + caps.primaryAbi + "."
             );
         }
-        if (!RendererProfileManager.isRendererCompatible(config.renderer, caps.primaryAbi, caps.supportsVulkan11)) {
-            return PreflightResult.fail(
-                    config.renderer.name() + " is incompatible with " + caps.primaryAbi
-                            + " (Vulkan 1.1: " + caps.supportsVulkan11 + ")."
-            );
+
+        RendererProfileManager.FallbackResolution resolution =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        context, config.renderer, caps.primaryAbi, hw.glesMajor, hw.supportsVulkan11
+                );
+        if (resolution.effectiveReadiness == null || !resolution.effectiveReadiness.isReady()) {
+            String reason = resolution.effectiveReadiness != null
+                    ? (resolution.effectiveReadiness.renderer.name() + " (" + resolution.effectiveReadiness.libraryFile + "): " + resolution.effectiveReadiness.reason)
+                    : "No compatible renderer available";
+            return PreflightResult.fail("No ready renderer for " + caps.primaryAbi + " — " + reason);
         }
 
         MinecraftEngineProvider provider = EngineRegistry.findInstalledProvider();
@@ -52,7 +59,7 @@ public class LwjglBridge {
         List<String> missing = provider.getMissingArtifacts(context, caps.primaryAbi, effectiveJava);
         if (!missing.isEmpty()) {
             return PreflightResult.fail(
-                    provider.getEngineName() + " missing artifacts: " + missing.toString()
+                    provider.getEngineName() + " missing required artifacts: " + missing.toString()
             );
         }
         return PreflightResult.ok(provider);
@@ -66,7 +73,12 @@ public class LwjglBridge {
             LaunchConfig config,
             MicrosoftAuthManager.MinecraftProfile profile
     ) {
+        DeviceHardwareInspector.HardwareSnapshot hw = DeviceHardwareInspector.inspect(context);
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
+        RendererProfileManager.FallbackResolution resolution =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        context, config.renderer, caps.primaryAbi, hw.glesMajor, hw.supportsVulkan11
+                );
         File jreDir = runtimeManager.resolveRuntimeDir(config, config.versionId);
         File gameRoot = NexoraApplication.getInstance().getFileManager().getRootDir();
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
@@ -76,15 +88,25 @@ public class LwjglBridge {
         } catch (Exception ignored) {
             // Non-fatal: continue preparing launch environment even if options.txt cannot be updated
         }
-        return GameEnvironmentBuilder.buildEnvironment(config, caps, profile, jreDir, gameRoot, nativeDir, cacheDir);
+        return GameEnvironmentBuilder.buildEnvironment(
+                config, caps, profile, jreDir, gameRoot, nativeDir, cacheDir,
+                resolution.effective, hw.glesMajor
+        );
     }
 
     public List<String> prepareJvmArgs(LaunchConfig config) {
+        DeviceHardwareInspector.HardwareSnapshot hw = DeviceHardwareInspector.inspect(context);
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
+        RendererProfileManager.FallbackResolution resolution =
+                RendererProfileManager.resolveEffectiveRenderer(
+                        context, config.renderer, caps.primaryAbi, hw.glesMajor, hw.supportsVulkan11
+                );
         File gameRoot = NexoraApplication.getInstance().getFileManager().getRootDir();
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
         File cacheDir = context.getCacheDir();
-        return GameEnvironmentBuilder.buildJvmArguments(config, caps, gameRoot, nativeDir, cacheDir);
+        return GameEnvironmentBuilder.buildJvmArguments(
+                config, caps, gameRoot, nativeDir, cacheDir, resolution.effective
+        );
     }
 
     public static class PreflightResult {

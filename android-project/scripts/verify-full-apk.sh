@@ -2,21 +2,29 @@
 set -euo pipefail
 
 # NEXORA Launcher — Full Bundled APK Verification Script
-# Audits NEXORA-ARM64-Full.apk & NEXORA-ARMv7-Full.apk for:
-#   - Strict ABI isolation (lib/*.so AND assets/components/*)
-#   - Embedded mandatory component completeness & SHA-256 digest verification
+# Audits NEXORA-Full-Debug-ARM64.apk / NEXORA-Full-Debug-ARMv7.apk (or Release Full APKs) for:
+#   - Package name stays com.nexora.launcher and minSdkVersion == 21 (Android 5.0+)
+#   - Strict ABI isolation (lib/*.so, ELF machine headers, AND assets/components/*)
+#   - Zero duplicate ZIP entries inside the APK
+#   - Embedded mandatory component completeness, key engine .so libs & SHA-256 verification
 #   - Uncompressed archive storage check (no double-compression / openFd() safe)
+#   - Optional NDK check (--expect-ndk) verifying lib/<abi>/libnexora_bridge.so
 #   - APK signature verification (rejects Android Debug cert on Release APKs)
-#   - APK Analyzer breakdown (when apkanalyzer is installed in Android SDK)
+#   - Honest reporting on optional java_25 and upstream libpojavexec.so status
 
 if [ "$#" -lt 2 ]; then
-  echo "Usage: $0 <arm64-apk> <armv7-apk> [release|debug]" >&2
+  echo "Usage: $0 <arm64-apk> <armv7-apk> [release|debug] [--expect-ndk]" >&2
   exit 1
 fi
 
 APK64="$1"
 APK32="$2"
 MODE="${3:-release}"
+EXPECT_NDK="false"
+if [ "${4:-}" = "--expect-ndk" ]; then
+  EXPECT_NDK="true"
+fi
+
 REPORT_DIR="dist-full-reports"
 mkdir -p "$REPORT_DIR"
 REPORT="$REPORT_DIR/APK-CONTENTS-REPORT.txt"
@@ -35,7 +43,7 @@ audit_apk() {
   local forbidden_so_regex="$3"
   local forbidden_asset_regex="$4"
 
-  echo "=== Auditing $apk (expected ABI: $expected_abi, mode: $MODE) ===" | tee -a "$REPORT"
+  echo "=== Auditing $apk (expected ABI: $expected_abi, mode: $MODE, expectNdk: $EXPECT_NDK) ===" | tee -a "$REPORT"
   test -s "$apk" || { echo "ERROR: Missing or empty APK: $apk" >&2; exit 1; }
 
   local size_human
@@ -56,14 +64,57 @@ audit_apk() {
     exit 1
   fi
 
-  # Verify embedded components_manifest.json and every bundled archive SHA-256 & size
-  python3 - "$apk" "$expected_abi" <<'PY' | tee -a "$REPORT"
-import hashlib, json, sys, zipfile
+  # Deep Python audit: duplicate entries, uncompressed assets, SHA-256, ELF ABI, engine libs
+  python3 - "$apk" "$expected_abi" "$EXPECT_NDK" <<'PY' | tee -a "$REPORT"
+import hashlib, io, json, struct, sys, zipfile
 
-apk_path, expected_abi = sys.argv[1], sys.argv[2]
+ELF_MACHINE = {
+    "arm64-v8a": 183,     # EM_AARCH64
+    "armeabi-v7a": 40,    # EM_ARM
+}
+
+def check_elf(data: bytes, expected_abi: str, label: str) -> None:
+    if len(data) < 20 or data[:4] != b"\x7fELF":
+        raise SystemExit(f"ERROR: Not a valid ELF binary: {label}")
+    ei_class = data[4]
+    ei_data = data[5]
+    if ei_data != 1:
+        raise SystemExit(f"ERROR: Non-little-endian ELF binary: {label}")
+    e_machine = struct.unpack_from("<H", data, 18)[0]
+    if e_machine != ELF_MACHINE[expected_abi]:
+        raise SystemExit(
+            f"ERROR: ELF e_machine mismatch for {label}: got {e_machine}, expected {ELF_MACHINE[expected_abi]} ({expected_abi})"
+        )
+    expected_class = 2 if expected_abi == "arm64-v8a" else 1
+    if ei_class != expected_class:
+        raise SystemExit(f"ERROR: ELF class mismatch for {label}: got {ei_class}, expected {expected_class}")
+
+apk_path, expected_abi, expect_ndk = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
 with zipfile.ZipFile(apk_path, "r") as zf:
+    names = zf.namelist()
+    seen_names = set()
+    dups = []
+    for n in names:
+        if n in seen_names:
+            dups.append(n)
+        seen_names.add(n)
+    if dups:
+        raise SystemExit(f"ERROR: Duplicate ZIP entries inside {apk_path}: {dups[:10]}")
+
+    # Check lib/<abi>/*.so ELF headers directly
+    so_prefix = f"lib/{expected_abi}/"
+    top_so_files = [n for n in names if n.startswith(so_prefix) and n.endswith(".so")]
+    for n in sorted(top_so_files):
+        check_elf(zf.read(n), expected_abi, f"{apk_path}:{n}")
+    if expect_ndk:
+        bridge = f"{so_prefix}libnexora_bridge.so"
+        if bridge not in seen_names:
+            raise SystemExit(f"ERROR: Expected NDK library missing inside APK: {bridge}")
+        print(f"  OK [NDK] {bridge} present & ELF-verified for {expected_abi}")
+    has_pojavexec_top = f"{so_prefix}libpojavexec.so" in seen_names
+
     manifest_member = "assets/components/components_manifest.json"
-    if manifest_member not in zf.namelist():
+    if manifest_member not in seen_names:
         raise SystemExit(f"ERROR: Missing {manifest_member} inside {apk_path}")
     manifest = json.loads(zf.read(manifest_member).decode("utf-8"))
     if manifest.get("targetAbi") != expected_abi:
@@ -78,37 +129,72 @@ with zipfile.ZipFile(apk_path, "r") as zf:
         "native_libs", "launcher_components",
     }
     found_ids = set()
+    has_pojavexec_bundled = False
     for arch_name, meta in sorted(comps.items()):
         member = f"assets/components/{arch_name}"
-        if member not in zf.namelist():
+        if member not in seen_names:
             raise SystemExit(f"ERROR: Bundled archive missing inside APK: {member}")
         info = zf.getinfo(member)
         if info.compress_type != zipfile.ZIP_STORED:
             raise SystemExit(f"ERROR: {member} must be stored uncompressed (noCompress) for openFd() streaming!")
-        h = hashlib.sha256()
-        total = 0
-        with zf.open(member, "r") as stream:
-            for chunk in iter(lambda: stream.read(65536), b""):
-                h.update(chunk)
-                total += len(chunk)
-        actual_sha = h.hexdigest()
+        raw = zf.read(member)
+        total = len(raw)
+        actual_sha = hashlib.sha256(raw).hexdigest()
         if total != int(meta.get("sizeBytes", -1)):
             raise SystemExit(f"ERROR: Size mismatch for {member}: {total} != {meta.get('sizeBytes')}")
         if actual_sha.lower() != meta.get("sha256", "").lower():
             raise SystemExit(f"ERROR: SHA-256 mismatch for {member}: {actual_sha} != {meta.get('sha256')}")
-        found_ids.add(meta.get("componentId", ""))
+        cid = meta.get("componentId", "")
+        found_ids.add(cid)
+
+        # Inspect inner native .so ELF headers for native_libs and jna bundles
+        if cid in ("native_libs", "jna"):
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as inner:
+                inner_names = inner.namelist()
+                inner_seen = set()
+                for iname in inner_names:
+                    if iname in inner_seen:
+                        raise SystemExit(f"ERROR: Duplicate entry {iname} inside {arch_name}")
+                    inner_seen.add(iname)
+                    if iname.endswith(".so"):
+                        check_elf(inner.read(iname), expected_abi, f"{arch_name}:{iname}")
+                if cid == "native_libs":
+                    for must_lib in ("libgl4es_114.so", "libopenal.so", "liblwjgl.so", "liblwjgl_opengl.so"):
+                        if must_lib not in inner_seen:
+                            raise SystemExit(f"ERROR: Missing required engine library {must_lib} in {arch_name}")
+                    if "libpojavexec.so" in inner_seen:
+                        has_pojavexec_bundled = True
+                if cid == "jna":
+                    expected_jna = f"jni/{expected_abi}/libjnidispatch.so"
+                    if expected_jna not in inner_seen:
+                        raise SystemExit(f"ERROR: Missing {expected_jna} inside {arch_name}")
+
         print(f"  OK [STORED] {arch_name}: {total / (1024*1024):.2f} MB | sha256={actual_sha[:16]}...")
 
     missing_mandatory = sorted(required_ids - found_ids)
     if missing_mandatory:
         raise SystemExit(f"ERROR: Missing mandatory bundled components in {apk_path}: {missing_mandatory}")
+    j25_state = "INCLUDED (optional)" if "java_25" in found_ids else "NOT BUNDLED (optional)"
+    pojav_state = "PRESENT" if (has_pojavexec_top or has_pojavexec_bundled) else "ABSENT (Launch Blocked remains active until compiled from upstream PojavLauncher C/JNI)"
     print(f"  Verified all {len(required_ids)} mandatory bundled components for {expected_abi}.")
+    print(f"  Optional java_25: {j25_state}")
+    print(f"  Upstream libpojavexec.so: {pojav_state}")
 PY
 
-  # aapt2 badging check
+  # aapt2 badging check (package name, minSdk 21, debuggable flag)
   if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
     local badging
     badging="$("$BUILD_TOOLS_DIR/aapt2" dump badging "$apk")"
+    if ! echo "$badging" | grep -q "package: name='com.nexora.launcher'"; then
+      echo "ERROR: Unexpected package name in $apk (must stay com.nexora.launcher)!" >&2
+      echo "$badging" | head -n 5 >&2
+      exit 1
+    fi
+    if ! echo "$badging" | grep -q "sdkVersion:'21'"; then
+      echo "ERROR: Expected minSdkVersion 21 (Android 5.0+) in $apk!" >&2
+      echo "$badging" | grep "sdkVersion" >&2 || true
+      exit 1
+    fi
     if [ "$MODE" = "release" ] && echo "$badging" | grep -q "application-debuggable"; then
       echo "ERROR: Release APK must NOT be debuggable: $apk" >&2
       exit 1
@@ -117,6 +203,7 @@ PY
       echo "ERROR: Debug APK must be debuggable: $apk" >&2
       exit 1
     fi
+    echo "  OK [aapt2] package=com.nexora.launcher, minSdk=21, mode=$MODE" | tee -a "$REPORT"
   fi
 
   # apksigner verification
