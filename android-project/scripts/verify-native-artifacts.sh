@@ -47,8 +47,36 @@ check_abi_dir "armeabi-v7a" "ARM, EABI5 version 1.*32-bit" "$ROOT_DIR/app/src/ar
 check_abi_dir "arm64-v8a" "ARM aarch64" "$JNI_ROOT/arm64-v8a"
 check_abi_dir "armeabi-v7a" "ARM, EABI5 version 1.*32-bit" "$JNI_ROOT/armeabi-v7a"
 
+echo "=== Auditing actual runtime native library packaging ==="
+if [ -f "$ROOT_DIR/app/src/main/cpp/CMakeLists.txt" ] && [ -f "$ROOT_DIR/app/src/main/cpp/nexora_bridge.c" ]; then
+  echo "  NDK bridge source present: app/src/main/cpp/nexora_bridge.c (compiled when -Pnexora.enableNdk=true)"
+else
+  echo "  WARNING: app/src/main/cpp/nexora_bridge.c not found."
+fi
+
+for manifest in "$ROOT_DIR/app/src/main/assets/components/arm64-v8a.json" "$ROOT_DIR/app/src/main/assets/components/armeabi-v7a.json"; do
+  if [ -f "$manifest" ]; then
+    python3 -c '
+import json, sys
+p = sys.argv[1]
+doc = json.load(open(p, "r", encoding="utf-8"))
+abi = doc.get("targetAbi", "unknown")
+native = next((c for c in doc.get("components", []) if c.get("id") == "native_libs"), None)
+if native:
+    arts = native.get("artifacts", [])
+    reqs = native.get("requiredFiles", [])
+    print(f"  Manifest {abi}: native_libs ({len(arts)} pinned artifacts, {len(reqs)} required .so files verified at runtime via ComponentInstallerManager)")
+else:
+    print(f"  WARNING: {p} missing native_libs entry")
+' "$manifest" || FAILED=1
+  else
+    echo "  ERROR: Missing per-ABI component manifest: $manifest"
+    FAILED=1
+  fi
+done
+
 if [ "$FAILED" -ne 0 ]; then
   echo "ABI audit FAILED."
   exit 1
 fi
-echo "ABI audit completed (see MISSING/WARNING lines for artifacts pending packaging)."
+echo "ABI audit completed (runtime native .so binaries are fetched & ELF-verified from per-ABI manifests; libpojavexec.so/libEGL_angle.so remain external prerequisites)."

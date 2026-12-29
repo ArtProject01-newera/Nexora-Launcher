@@ -16,7 +16,6 @@ export const DEFAULT_CONFIG: LaunchConfigModel = {
   startupTab: 'home',
   checkManifestOnBoot: true,
   confirmDestructive: true,
-  targetAbi: 'arm64-v8a',
 
   fpsLimit: 60,
   fullscreenImmersive: true,

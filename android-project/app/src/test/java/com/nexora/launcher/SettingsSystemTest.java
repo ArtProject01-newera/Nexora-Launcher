@@ -106,7 +106,6 @@ public class SettingsSystemTest {
         orig.debugLoggingEnabled = true;
         orig.verifyRuntimeOnLaunch = false;
         orig.selectedRuntimeId = "custom-java21-arm64-a1b2c3";
-        orig.preferredRuntimeAbi = "arm64-v8a";
         orig.gcPreset = "minimal_serial";
         orig.autoTrimCacheLowRam = false;
         orig.graphicsPreset = "fabulous";
@@ -147,7 +146,7 @@ public class SettingsSystemTest {
         assertTrue(restored.debugLoggingEnabled);
         assertFalse(restored.verifyRuntimeOnLaunch);
         assertEquals("custom-java21-arm64-a1b2c3", restored.selectedRuntimeId);
-        assertEquals("arm64-v8a", restored.preferredRuntimeAbi);
+        assertFalse(json.contains("preferredRuntimeAbi"));
         assertEquals("minimal_serial", restored.gcPreset);
         assertFalse(restored.autoTrimCacheLowRam);
         assertEquals("fabulous", restored.graphicsPreset);
@@ -213,7 +212,6 @@ public class SettingsSystemTest {
         cfg.uiThemeMode = "midnight_amoled";
         cfg.uiAccentStyle = "cyan_pulse";
         cfg.selectedRuntimeId = "custom-java21-arm64-abc123";
-        cfg.preferredRuntimeAbi = "arm64-v8a";
         cfg.customEnvVars = "CUSTOM_FLAG=hello\nPATH=/blocked";
 
         Map<String, String> env = GameEnvironmentBuilder.buildEnvironment(
@@ -221,7 +219,7 @@ public class SettingsSystemTest {
         );
         assertEquals("21", env.get("NEXORA_JAVA_MAJOR"));
         assertEquals("custom-java21-arm64-abc123", env.get("NEXORA_RUNTIME_ID"));
-        assertEquals("arm64-v8a", env.get("NEXORA_PREFERRED_ABI"));
+        assertEquals("arm64-v8a", env.get("NEXORA_DETECTED_ABI"));
         assertEquals("384", env.get("NEXORA_MIN_RAM_MB"));
         assertEquals("1152", env.get("NEXORA_RAM_MB"));
         assertEquals("0", env.get("LIBGL_NOERROR"));

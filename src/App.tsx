@@ -47,6 +47,7 @@ import type {
   PersistedSetupRecord,
   ProjectFileEntry,
   SavedVersionProfile,
+  SystemDeviceInfo,
 } from './types';
 import { generateOfflineUuid, validateMinecraftUsername } from './utils/offlineUuid';
 import {
@@ -73,11 +74,17 @@ const NAV_ITEMS: Array<{ id: NavTabId; label: string; icon: typeof Home }> = [
 ];
 
 export default function App() {
-  const [config, setConfig] = useState<LaunchConfigModel>(() => ({
-    ...DEFAULT_CONFIG,
-    ...readStorage<Partial<LaunchConfigModel>>(STORAGE_KEYS.config, {}),
-  }));
+  const [config, setConfig] = useState<LaunchConfigModel>(() => {
+    const saved = readStorage<Record<string, unknown>>(STORAGE_KEYS.config, {});
+    const { targetAbi: _legacyAbi, ...cleanSaved } = saved;
+    void _legacyAbi;
+    return {
+      ...DEFAULT_CONFIG,
+      ...(cleanSaved as Partial<LaunchConfigModel>),
+    };
+  });
 
+  const [systemInfo, setSystemInfo] = useState<SystemDeviceInfo | null>(null);
   const [activeTab, setActiveTab] = useState<NavTabId>('installer');
   const [loaderPreset, setLoaderPreset] = useState<'all' | 'fabric' | 'quilt' | 'forge'>('fabric');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -93,6 +100,8 @@ export default function App() {
   const [setupRecord, setSetupRecord] = useState<PersistedSetupRecord | null>(() =>
     readStorage<PersistedSetupRecord | null>(STORAGE_KEYS.setupState, null)
   );
+  const detectedAbi: 'arm64-v8a' | 'armeabi-v7a' =
+    systemInfo?.apkBuildAbi ?? componentStatus?.abi ?? 'arm64-v8a';
   const initialRouteDecidedRef = useRef(false);
 
   const [projectFiles, setProjectFiles] = useState<ProjectFileEntry[]>([]);
@@ -308,57 +317,48 @@ export default function App() {
     [config.startupTab]
   );
 
-  const inspectComponents = useCallback(
-    async (abiOverride?: 'arm64-v8a' | 'armeabi-v7a') => {
-      const abi = abiOverride ?? config.targetAbi;
-      setComponentLoading(true);
-      setComponentError(null);
-      try {
-        const res = await fetch(`/api/components/status?abi=${encodeURIComponent(abi)}`);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const payload = (await res.json()) as ComponentStatusResponse;
-        applyComponentInspection(payload);
-      } catch (err) {
-        setComponentError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setComponentLoading(false);
+  const inspectComponents = useCallback(async () => {
+    setComponentLoading(true);
+    setComponentError(null);
+    try {
+      const res = await fetch('/api/components/status');
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
-    },
-    [config.targetAbi, applyComponentInspection]
-  );
+      const payload = (await res.json()) as ComponentStatusResponse;
+      applyComponentInspection(payload);
+    } catch (err) {
+      setComponentError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setComponentLoading(false);
+    }
+  }, [applyComponentInspection]);
 
-  const validateComponents = useCallback(
-    async (abiOverride?: 'arm64-v8a' | 'armeabi-v7a') => {
-      const abi = abiOverride ?? config.targetAbi;
-      setComponentLoading(true);
-      setComponentError(null);
-      try {
-        const res = await fetch('/api/components/validate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ abi }),
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const payload = (await res.json()) as ComponentStatusResponse;
-        applyComponentInspection(payload);
-        pushActivity(
-          'installer',
-          `Validated ${abi} manifest & disk state`,
-          `${payload.mandatoryValid ?? 0}/${payload.mandatoryTotal ?? 0} mandatory verified on disk`,
-          payload.allMandatoryInstalled ? 'success' : 'info'
-        );
-      } catch (err) {
-        setComponentError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setComponentLoading(false);
+  const validateComponents = useCallback(async () => {
+    setComponentLoading(true);
+    setComponentError(null);
+    try {
+      const res = await fetch('/api/components/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
-    },
-    [config.targetAbi, applyComponentInspection, pushActivity]
-  );
+      const payload = (await res.json()) as ComponentStatusResponse;
+      applyComponentInspection(payload);
+      pushActivity(
+        'installer',
+        `Validated ${payload.abi} manifest & disk state`,
+        `${payload.mandatoryValid ?? 0}/${payload.mandatoryTotal ?? 0} mandatory verified on disk`,
+        payload.allMandatoryInstalled ? 'success' : 'info'
+      );
+    } catch (err) {
+      setComponentError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setComponentLoading(false);
+    }
+  }, [applyComponentInspection, pushActivity]);
 
   const handleStartNexora = useCallback(() => {
     if (!componentStatus?.allMandatoryInstalled) {
@@ -405,12 +405,17 @@ export default function App() {
         if (Array.isArray(data.files)) setProjectFiles(data.files);
       })
       .catch(() => setProjectFiles([]));
+    fetch('/api/system/info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: SystemDeviceInfo | null) => {
+        if (data && (data.apkBuildAbi === 'arm64-v8a' || data.apkBuildAbi === 'armeabi-v7a')) {
+          setSystemInfo(data);
+        }
+      })
+      .catch(() => setSystemInfo(null));
+    inspectComponents();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    inspectComponents(config.targetAbi);
-  }, [config.targetAbi, inspectComponents]);
 
   // Real online/offline & clock
   useEffect(() => {
@@ -913,23 +918,19 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Device ABI Switcher, Online/Clock, Search, Activity Bell, Settings */}
+          {/* Right: Read-Only Detected ABI Badge, Online/Clock, Search, Activity Bell, Settings */}
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                const nextAbi = config.targetAbi === 'arm64-v8a' ? 'armeabi-v7a' : 'arm64-v8a';
-                setConfig((prev) => ({ ...prev, targetAbi: nextAbi }));
-                pushActivity('installer', `Switched target ABI to ${nextAbi}`, 'Component scan updated', 'info');
-              }}
-              title="Switch target Android ABI scan"
-              className="hidden h-9 items-center gap-2 whitespace-nowrap rounded-xl border border-white/10 bg-[#111528] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-purple-400/50 lg:inline-flex"
+            <div
+              title="Automatically detected system / APK architecture (read-only)"
+              className="hidden h-9 items-center gap-2 whitespace-nowrap rounded-xl border border-white/10 bg-[#111528] px-3 text-xs font-medium text-slate-200 lg:inline-flex"
             >
               <Cpu className="h-3.5 w-3.5 text-sky-400" />
-              <span className="font-mono">{config.targetAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'}</span>
+              <span className="font-mono">
+                {systemInfo?.apkBuildLabel ?? (detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7')}
+              </span>
               <span className="text-slate-500">|</span>
               <span className="text-slate-400">{config.renderer}</span>
-            </button>
+            </div>
 
             <span
               className="hidden items-center gap-1.5 px-1 text-xs text-slate-400 xl:inline-flex"
@@ -1033,6 +1034,7 @@ export default function App() {
               selectedVersionId={effectiveVersion}
               onSelectVersion={handleSelectVersion}
               config={config}
+              detectedAbi={detectedAbi}
               onUpdateConfig={setConfig}
               activeOfflineProfile={activeOfflineProfile}
               componentStatus={componentStatus}
@@ -1048,15 +1050,14 @@ export default function App() {
           )}
           {activeTab === 'installer' && (
             <InstallerView
-              abi={config.targetAbi}
-              onAbiChange={(nextAbi) => setConfig((prev) => ({ ...prev, targetAbi: nextAbi }))}
+              abi={detectedAbi}
               data={componentStatus}
               setupRecord={setupRecord}
               effectiveSetupState={effectiveSetupState}
               loading={componentLoading}
               error={componentError}
-              onRefresh={() => inspectComponents(config.targetAbi)}
-              onValidate={() => validateComponents(config.targetAbi)}
+              onRefresh={inspectComponents}
+              onValidate={validateComponents}
               onExportZip={exportAndroidZip}
               onQueueDownload={handleQueueDownload}
               onStartNexora={handleStartNexora}
@@ -1149,6 +1150,8 @@ export default function App() {
           {activeTab === 'settings' && (
             <ControlsConfigView
               config={config}
+              detectedAbi={detectedAbi}
+              systemInfo={systemInfo}
               onConfigChange={setConfig}
               onResetAll={handleResetAllSettings}
               onClearCache={handleClearCache}
@@ -1333,13 +1336,13 @@ export default function App() {
               />
               <PreflightRow
                 ready={launchStage >= 2}
-                ok={config.javaMajor >= requiredJava || (config.targetAbi === 'armeabi-v7a' && requiredJava <= 17)}
+                ok={config.javaMajor >= requiredJava || (detectedAbi === 'armeabi-v7a' && requiredJava <= 17)}
                 label="Java Runtime Compatibility"
                 value={`Java ${config.javaMajor} (rec. Java ${requiredJava})`}
               />
               <PreflightRow
                 ready={launchStage >= 3}
-                ok={!(config.targetAbi === 'armeabi-v7a' && config.renderer === 'ZINK')}
+                ok={!(detectedAbi === 'armeabi-v7a' && config.renderer === 'ZINK')}
                 label="RAM & Renderer Profile"
                 value={`${config.allocatedRamMb} MB · ${config.renderer}`}
               />

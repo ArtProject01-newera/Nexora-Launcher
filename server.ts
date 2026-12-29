@@ -604,19 +604,45 @@ async function startServer() {
     };
   };
 
-  app.get('/api/components/status', (req, res) => {
-    const rawAbi = typeof req.query.abi === 'string' ? req.query.abi : 'arm64-v8a';
-    res.json(inspectComponentsForAbi(rawAbi));
+  const getAutoDetectedSystemInfo = () => {
+    const envApkAbi = process.env.NEXORA_APK_ABI;
+    const detectedAbi: 'arm64-v8a' | 'armeabi-v7a' =
+      process.arch === 'arm' ? 'armeabi-v7a' : 'arm64-v8a';
+    const apkBuildAbi: 'arm64-v8a' | 'armeabi-v7a' =
+      envApkAbi === 'armeabi-v7a'
+        ? 'armeabi-v7a'
+        : envApkAbi === 'arm64-v8a'
+          ? 'arm64-v8a'
+          : detectedAbi;
+    const isDetectedArm64 = detectedAbi === 'arm64-v8a';
+    const isApkArm64 = apkBuildAbi === 'arm64-v8a';
+    return {
+      detectedAbi,
+      apkBuildAbi,
+      detectedLabel: isDetectedArm64 ? 'ARM64' : 'ARMv7',
+      apkBuildLabel: isApkArm64 ? 'ARM64' : 'ARMv7',
+      architectureLabel: isApkArm64 ? 'ARM64 (64-bit)' : 'ARMv7 (32-bit)',
+      androidVersion: `Web Preview (${process.platform}/${process.arch}) — Android uses Build.VERSION.RELEASE`,
+      detectionSource:
+        envApkAbi === 'armeabi-v7a' || envApkAbi === 'arm64-v8a'
+          ? 'NEXORA_APK_ABI build target (Android uses Build.SUPPORTED_ABIS + BuildConfig.TARGET_ABI)'
+          : 'Auto-detected host architecture (Android uses Build.SUPPORTED_ABIS + BuildConfig.TARGET_ABI)',
+      readOnly: true as const,
+    };
+  };
+
+  app.get('/api/system/info', (_req, res) => {
+    res.json(getAutoDetectedSystemInfo());
   });
 
-  app.post('/api/components/validate', (req, res) => {
-    const rawAbi =
-      typeof req.body?.abi === 'string'
-        ? req.body.abi
-        : typeof req.query.abi === 'string'
-          ? req.query.abi
-          : 'arm64-v8a';
-    res.json(inspectComponentsForAbi(rawAbi));
+  app.get('/api/components/status', (_req, res) => {
+    const info = getAutoDetectedSystemInfo();
+    res.json(inspectComponentsForAbi(info.apkBuildAbi));
+  });
+
+  app.post('/api/components/validate', (_req, res) => {
+    const info = getAutoDetectedSystemInfo();
+    res.json(inspectComponentsForAbi(info.apkBuildAbi));
   });
 
   // Mount Vite middleware in dev or static dist in prod

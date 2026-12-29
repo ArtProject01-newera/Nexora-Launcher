@@ -137,6 +137,10 @@ public class JavaRuntimeManager {
     }
 
     public String getPrimaryAbi() {
+        String flavorAbi = com.nexora.launcher.BuildConfig.TARGET_ABI;
+        if (flavorAbi != null && !flavorAbi.isEmpty()) {
+            return flavorAbi;
+        }
         return getCapabilities().primaryAbi;
     }
 
@@ -265,7 +269,7 @@ public class JavaRuntimeManager {
     public List<RuntimeEntry> listAllRuntimes() {
         List<RuntimeEntry> result = new ArrayList<>();
         AbiDetector.DeviceCapabilities caps = getCapabilities();
-        String deviceAbi = caps.primaryAbi;
+        String deviceAbi = getPrimaryAbi();
 
         // 1. Standard managed runtimes for this device ABI
         for (int major : new int[]{8, 17, 21, 25}) {

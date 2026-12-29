@@ -40,7 +40,10 @@ public class NativeLibraryLoader {
     public static List<LoadResult> loadOrdered(Context context, List<String> libraryNames) {
         List<LoadResult> results = new ArrayList<>();
         String nativeDir = context.getApplicationInfo().nativeLibraryDir;
-        String abi = AbiDetector.detect(context).primaryAbi;
+        String flavorAbi = com.nexora.launcher.BuildConfig.TARGET_ABI;
+        String abi = (flavorAbi != null && !flavorAbi.isEmpty())
+                ? flavorAbi
+                : AbiDetector.detect(context).primaryAbi;
         File downloadedDir = EngineRegistry.getDownloadedNativeLibsDir(context, abi);
         for (String name : libraryNames) {
             File apkSo = resolveLibraryFile(new File(nativeDir), name);

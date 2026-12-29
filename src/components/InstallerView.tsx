@@ -33,7 +33,6 @@ import { downloadJsonFile, formatBytes, nowTimeLabel } from '../utils/storage';
 
 interface InstallerViewProps {
   abi: 'arm64-v8a' | 'armeabi-v7a';
-  onAbiChange: (abi: 'arm64-v8a' | 'armeabi-v7a') => void;
   data: ComponentStatusResponse | null;
   setupRecord: PersistedSetupRecord | null;
   effectiveSetupState: 'needs_setup' | 'needs_repair' | 'completed_valid';
@@ -68,7 +67,6 @@ function ComponentIcon({ id }: { id: string }) {
 
 export function InstallerView({
   abi,
-  onAbiChange,
   data,
   setupRecord,
   effectiveSetupState,
@@ -284,22 +282,13 @@ export function InstallerView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0e1c] p-1">
-            {(['arm64-v8a', 'armeabi-v7a'] as const).map((target) => (
-              <button
-                key={target}
-                type="button"
-                onClick={() => onAbiChange(target)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-mono text-xs font-semibold transition-colors ${
-                  abi === target
-                    ? 'bg-[var(--nx-accent)] text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Cpu className="h-3.5 w-3.5" />
-                {target === 'arm64-v8a' ? 'ARM64' : 'ARMv7'}
-              </button>
-            ))}
+          <div
+            className="inline-flex h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/10 bg-[#0b0e1c] px-3 font-mono text-xs font-semibold text-slate-200"
+            title="Automatically detected from the running APK architecture (read-only)"
+          >
+            <Cpu className="h-3.5 w-3.5 text-sky-400" />
+            <span>Auto: {abi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'}</span>
+            <Lock className="h-3 w-3 text-slate-500" />
           </div>
 
           <button

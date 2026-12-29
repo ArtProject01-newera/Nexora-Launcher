@@ -93,7 +93,6 @@ public class LaunchConfig {
     public boolean enforceJavaCompatCheck = true;
     public boolean verifyRuntimeOnLaunch = true;
     public String selectedRuntimeId = ""; // "" = managed runtime matching javaMajor
-    public String preferredRuntimeAbi = "auto"; // "auto", "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
 
     // 3. Memory Settings
     public int minRamMb = 512;
@@ -185,8 +184,6 @@ public class LaunchConfig {
         cfg.enforceJavaCompatCheck = prefs.getBoolean("enforce_java_compat", true);
         cfg.verifyRuntimeOnLaunch = prefs.getBoolean("verify_runtime_on_launch", true);
         cfg.selectedRuntimeId = prefs.getString("selected_runtime_id", "");
-        cfg.preferredRuntimeAbi = sanitizeChoice(prefs.getString("preferred_runtime_abi", "auto"),
-                "auto", "armeabi-v7a", "arm64-v8a", "x86", "x86_64");
 
         // Memory
         cfg.minRamMb = prefs.getInt("min_ram_mb", Math.min(512, cfg.allocatedRamMb));
@@ -278,8 +275,7 @@ public class LaunchConfig {
                 .putBoolean("enforce_java_compat", enforceJavaCompatCheck)
                 .putBoolean("verify_runtime_on_launch", verifyRuntimeOnLaunch)
                 .putString("selected_runtime_id", selectedRuntimeId != null ? selectedRuntimeId : "")
-                .putString("preferred_runtime_abi", sanitizeChoice(preferredRuntimeAbi,
-                        "auto", "armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+                .remove("preferred_runtime_abi")
                 // Memory
                 .putInt("min_ram_mb", Math.max(MIN_HEAP_FLOOR_MB, minRamMb))
                 .putBoolean("auto_ram_rec", autoRamRecommendation)
@@ -423,7 +419,6 @@ public class LaunchConfig {
         this.enforceJavaCompatCheck = true;
         this.verifyRuntimeOnLaunch = true;
         this.selectedRuntimeId = "";
-        this.preferredRuntimeAbi = "auto";
         this.javaMajor = "armeabi-v7a".equals(abi) ? 17 : 21;
         this.gcPreset = rec.isLowRamProfile ? "low_ram" : "balanced";
         this.autoTrimCacheLowRam = true;
@@ -547,7 +542,6 @@ public class LaunchConfig {
         obj.put("enforceJavaCompatCheck", enforceJavaCompatCheck);
         obj.put("verifyRuntimeOnLaunch", verifyRuntimeOnLaunch);
         obj.put("selectedRuntimeId", selectedRuntimeId != null ? selectedRuntimeId : "");
-        obj.put("preferredRuntimeAbi", preferredRuntimeAbi != null ? preferredRuntimeAbi : "auto");
         obj.put("customJvmArgs", sanitizeJvmArgs(customJvmArgs));
         obj.put("customEnvVars", customEnvVars != null ? customEnvVars : "");
         obj.put("audioEnabled", audioEnabled);
@@ -634,8 +628,6 @@ public class LaunchConfig {
         cfg.enforceJavaCompatCheck = obj.optBoolean("enforceJavaCompatCheck", true);
         cfg.verifyRuntimeOnLaunch = obj.optBoolean("verifyRuntimeOnLaunch", true);
         cfg.selectedRuntimeId = obj.optString("selectedRuntimeId", "");
-        cfg.preferredRuntimeAbi = sanitizeChoice(obj.optString("preferredRuntimeAbi", "auto"),
-                "auto", "armeabi-v7a", "arm64-v8a", "x86", "x86_64");
         cfg.customJvmArgs = sanitizeJvmArgs(obj.optString("customJvmArgs", cfg.customJvmArgs));
         cfg.customEnvVars = obj.optString("customEnvVars", "");
         cfg.audioEnabled = obj.optBoolean("audioEnabled", true);

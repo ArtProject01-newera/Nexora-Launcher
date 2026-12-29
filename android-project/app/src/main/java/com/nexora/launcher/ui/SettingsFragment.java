@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -156,11 +157,6 @@ public class SettingsFragment extends Fragment {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<View> sidebarCatViews = new ArrayList<>();
     private final List<TextView> compactCatViews = new ArrayList<>();
-    private final Runnable hidePillRunnable = () -> {
-        if (txtSavedPill != null) {
-            txtSavedPill.setVisibility(View.GONE);
-        }
-    };
 
     private LaunchConfig config;
     private JavaRuntimeManager runtimeManager;
@@ -195,6 +191,11 @@ public class SettingsFragment extends Fragment {
     private TextView txtCatTitle;
     private TextView txtCatDesc;
     private TextView txtSavedPill;
+    private final Runnable hidePillRunnable = () -> {
+        if (txtSavedPill != null) {
+            txtSavedPill.setVisibility(View.GONE);
+        }
+    };
     private TextView txtHeaderHwPill;
     private TextView txtSidebarHwRam;
 
@@ -603,6 +604,21 @@ public class SettingsFragment extends Fragment {
         // ============================================================
         // 1. GENERAL
         // ============================================================
+        String detectedArchShort = "arm64-v8a".equals(hw.primaryAbi) ? "ARM64"
+                : ("armeabi-v7a".equals(hw.primaryAbi) ? "ARMv7" : RuntimeArchiveUtils.toFriendlyAbiLabel(hw.primaryAbi));
+        String apkBuildAbi = (BuildConfig.TARGET_ABI != null && !BuildConfig.TARGET_ABI.isEmpty())
+                ? BuildConfig.TARGET_ABI : hw.primaryAbi;
+        String apkBuildShort = "arm64-v8a".equals(apkBuildAbi) ? "ARM64"
+                : ("armeabi-v7a".equals(apkBuildAbi) ? "ARMv7" : BuildConfig.TARGET_ARCH_LABEL);
+        String androidVersionText = "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+
+        addInfoRow(list, Category.GENERAL, "Device Architecture",
+                "Device Architecture",
+                "Detected: " + detectedArchShort + " (" + hw.primaryAbi + ") · Read-only system detection\n"
+                        + "APK Build: " + apkBuildShort + " [" + apkBuildAbi + "]\n"
+                        + "Android Version: " + androidVersionText,
+                detectedArchShort + " · " + apkBuildShort);
+
         addDropdownRow(list, Category.GENERAL, "Launcher Preferences",
                 "Interface Language",
                 "Choose preferred launcher language propagated to launch environment.",
@@ -817,33 +833,11 @@ public class SettingsFragment extends Fragment {
                 "runtime architecture armv7 arm64 x86 x86_64 abi device",
                 archRows);
 
-        List<String> abiLabels = new ArrayList<>();
-        List<String> abiValues = new ArrayList<>();
-        abiLabels.add("Auto (" + abiShort + " — Recommended)");
-        abiValues.add("auto");
-        for (String candidateAbi : allAbis) {
-            if (hw.supportedAbisText != null && hw.supportedAbisText.contains(candidateAbi)) {
-                abiLabels.add(RuntimeArchiveUtils.toFriendlyAbiLabel(candidateAbi) + " (" + candidateAbi + ")");
-                abiValues.add(candidateAbi);
-            }
-        }
-        String currentAbiDisplay = "auto".equals(config.preferredRuntimeAbi)
-                ? ("Auto (" + abiShort + ")")
-                : (RuntimeArchiveUtils.toFriendlyAbiLabel(config.preferredRuntimeAbi) + " (" + config.preferredRuntimeAbi + ")");
-
-        addDropdownRow(list, Category.JAVA, "Runtime Architecture",
-                "Target Runtime ABI",
-                "Device primary ABI: " + abiShort + " (" + hw.primaryAbi + "). Supported: " + hw.supportedAbisText + ".",
-                R.drawable.ic_set_android,
-                currentAbiDisplay,
-                abiLabels.toArray(new String[0]),
-                abiValues.toArray(new String[0]),
-                config.preferredRuntimeAbi,
-                val -> {
-                    config.preferredRuntimeAbi = val;
-                    persistConfig("ABI: " + val);
-                    renderActiveView();
-                });
+        addInfoRow(list, Category.JAVA, "Runtime Architecture",
+                "Automatic ABI Resolution",
+                "Locked to this APK build (" + apkBuildShort + " / " + apkBuildAbi
+                        + "). Device supported ABIs: " + hw.supportedAbisText + ".",
+                apkBuildShort + " (Auto)");
 
         // 2.5 Execute JAR
         addActionRow(list, Category.JAVA, "Execute JAR",

@@ -73,7 +73,10 @@ public class GameEnvironmentBuilder {
         env.put("NEXORA_RUNTIME_ID", config.selectedRuntimeId != null && !config.selectedRuntimeId.isEmpty()
                 ? config.selectedRuntimeId
                 : ("jre-" + effectiveJava + "-" + caps.primaryAbi));
-        env.put("NEXORA_PREFERRED_ABI", config.preferredRuntimeAbi != null ? config.preferredRuntimeAbi : "auto");
+        String apkBuildAbi = com.nexora.launcher.BuildConfig.TARGET_ABI;
+        String effectiveAbi = (apkBuildAbi != null && !apkBuildAbi.isEmpty()) ? apkBuildAbi : caps.primaryAbi;
+        env.put("NEXORA_DETECTED_ABI", caps.primaryAbi);
+        env.put("NEXORA_APK_ABI", effectiveAbi);
         env.put("NEXORA_GAMEPAD_ENABLED", String.valueOf(config.gamepadEnabled));
         env.put("NEXORA_GAMEPAD_PRESET", config.gamepadButtonPreset != null ? config.gamepadButtonPreset : "standard");
         env.put("NEXORA_GAMEPAD_DEADZONE", String.valueOf(config.gamepadDeadzone));

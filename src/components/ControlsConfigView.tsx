@@ -27,6 +27,7 @@ import type {
   LaunchConfigModel,
   MojangManifest,
   NavTabId,
+  SystemDeviceInfo,
 } from '../types';
 import { STORAGE_KEYS, downloadJsonFile, readStorage, writeStorage } from '../utils/storage';
 
@@ -51,7 +52,7 @@ const CATEGORIES: Array<{
   icon: typeof Settings;
   keywords: string;
 }> = [
-  { id: 'general', label: 'General', desc: 'Language, startup & ABI', icon: Settings, keywords: 'language startup boot abi confirm' },
+  { id: 'general', label: 'General', desc: 'Language, startup & device info', icon: Settings, keywords: 'language startup boot device architecture android version confirm' },
   { id: 'java', label: 'Java & Runtime', desc: 'OpenJDK & JVM arguments', icon: Coffee, keywords: 'java jdk jvm args path' },
   { id: 'memory', label: 'Memory', desc: 'RAM allocation & safety', icon: Cpu, keywords: 'ram memory heap 3gb' },
   { id: 'renderer', label: 'Renderer', desc: 'GL4ES, ANGLE, Zink, VirGL', icon: Box, keywords: 'opengl vulkan gl4es angle zink virgl' },
@@ -114,6 +115,8 @@ interface StoredControlsState {
 
 interface ControlsConfigViewProps {
   config: LaunchConfigModel;
+  detectedAbi: 'arm64-v8a' | 'armeabi-v7a';
+  systemInfo: SystemDeviceInfo | null;
   onConfigChange: (next: LaunchConfigModel) => void;
   onResetAll: () => void;
   onClearCache: () => void;
@@ -126,6 +129,8 @@ interface ControlsConfigViewProps {
 
 export function ControlsConfigView({
   config,
+  detectedAbi,
+  systemInfo,
   onConfigChange,
   onResetAll,
   onClearCache,
@@ -316,7 +321,7 @@ export function ControlsConfigView({
     onNotify('Exported nexora_config.json', `RAM ${config.allocatedRamMb} MB · ${config.renderer}`);
   };
 
-  const maxRamMb = config.targetAbi === 'armeabi-v7a' ? 2048 : 8192;
+  const maxRamMb = detectedAbi === 'armeabi-v7a' ? 2048 : 8192;
   const activeMeta = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0];
   const ActiveIcon = activeMeta.icon;
 
@@ -416,16 +421,37 @@ export function ControlsConfigView({
                   <option value="mods">Mods</option>
                 </select>
               </SettingRow>
-              <SettingRow label="Target ABI Profile" desc="Switches local component inspection & RAM safety ceiling.">
-                <select
-                  value={config.targetAbi}
-                  onChange={(e) => updateConfig('targetAbi', e.target.value as 'arm64-v8a' | 'armeabi-v7a')}
-                  className="nx-input rounded-xl px-3 py-2 font-mono text-xs"
-                >
-                  <option value="arm64-v8a">arm64-v8a (64-bit)</option>
-                  <option value="armeabi-v7a">armeabi-v7a (32-bit)</option>
-                </select>
-              </SettingRow>
+              <div className="rounded-xl border border-white/[0.08] bg-[#0b0e1e] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-white">Device Architecture</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Automatically detected from the device and running APK build. Read-only system information.
+                    </p>
+                  </div>
+                  <Cpu className="h-4 w-4 shrink-0 text-sky-400" />
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 border-t border-white/[0.06] pt-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">Detected</span>
+                    <span className="mt-0.5 block font-mono font-semibold text-white">
+                      {systemInfo?.detectedLabel ?? (detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">APK Build</span>
+                    <span className="mt-0.5 block font-mono font-semibold text-purple-300">
+                      {systemInfo?.apkBuildLabel ?? (detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">Android Version</span>
+                    <span className="mt-0.5 block font-mono text-[11px] font-medium text-slate-200">
+                      {systemInfo?.androidVersion ?? 'Detecting...'}
+                    </span>
+                  </div>
+                </div>
+              </div>
               <ToggleRow
                 label="Check Mojang manifest on startup"
                 desc="Fetches latest official releases automatically on boot."
@@ -444,7 +470,7 @@ export function ControlsConfigView({
           {/* 2. JAVA & RUNTIME */}
           {category === 'java' && (
             <div className="space-y-4">
-              {config.targetAbi === 'armeabi-v7a' && (config.javaMajor === 21 || config.javaMajor === 25) && (
+              {detectedAbi === 'armeabi-v7a' && (config.javaMajor === 21 || config.javaMajor === 25) && (
                 <WarningBanner text="Java 21/25 are ARM64-only targets in NEXORA. Switch to Java 8 or 17 for ARMv7 devices." />
               )}
               <SettingRow label="Active Java Runtime" desc="Used for launching Minecraft Java Edition.">
@@ -493,7 +519,7 @@ export function ControlsConfigView({
           {category === 'memory' && (
             <div className="space-y-5">
               {config.allocatedRamMb > maxRamMb && (
-                <WarningBanner text={`Selected RAM (${config.allocatedRamMb} MB) exceeds ${config.targetAbi} recommendation (${maxRamMb} MB).`} />
+                <WarningBanner text={`Selected RAM (${config.allocatedRamMb} MB) exceeds ${detectedAbi} recommendation (${maxRamMb} MB).`} />
               )}
               <div className="rounded-xl bg-[#0b0e1e] p-4">
                 <div className="flex items-center justify-between text-xs">
@@ -548,7 +574,7 @@ export function ControlsConfigView({
           {/* 4. RENDERER */}
           {category === 'renderer' && (
             <div className="space-y-4">
-              {config.targetAbi === 'armeabi-v7a' && config.renderer === 'ZINK' && (
+              {detectedAbi === 'armeabi-v7a' && config.renderer === 'ZINK' && (
                 <WarningBanner text="Mesa Zink requires ARM64 with Vulkan 1.1+. Select GL4ES or ANGLE for ARMv7." />
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1166,7 +1192,7 @@ export function ControlsConfigView({
                   <p className="text-[11px] text-slate-400">Component Readiness</p>
                   <p className="mt-1 font-mono text-sm font-bold nx-tabular text-white">
                     {componentStatus
-                      ? `${componentStatus.components.filter((c) => c.supportedOnAbi && c.available).length}/${componentStatus.components.filter((c) => c.supportedOnAbi).length} (${config.targetAbi})`
+                      ? `${componentStatus.components.filter((c) => c.supportedOnAbi && c.available).length}/${componentStatus.components.filter((c) => c.supportedOnAbi).length} (${detectedAbi})`
                       : 'Pending scan'}
                   </p>
                 </div>

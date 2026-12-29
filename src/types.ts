@@ -115,6 +115,17 @@ export interface ControlButtonConfig {
 export type AccentPreset = 'purple' | 'violet' | 'indigo';
 export type UiDensity = 'comfortable' | 'compact';
 
+export interface SystemDeviceInfo {
+  detectedAbi: 'arm64-v8a' | 'armeabi-v7a';
+  apkBuildAbi: 'arm64-v8a' | 'armeabi-v7a';
+  detectedLabel: 'ARM64' | 'ARMv7';
+  apkBuildLabel: 'ARM64' | 'ARMv7';
+  architectureLabel: string;
+  androidVersion: string;
+  detectionSource: string;
+  readOnly: true;
+}
+
 export interface LaunchConfigModel {
   // Core Launch & Runtime
   versionId: string;
@@ -133,7 +144,6 @@ export interface LaunchConfigModel {
   startupTab: NavTabId;
   checkManifestOnBoot: boolean;
   confirmDestructive: boolean;
-  targetAbi: 'arm64-v8a' | 'armeabi-v7a';
 
   // Video & Graphics
   fpsLimit: number;

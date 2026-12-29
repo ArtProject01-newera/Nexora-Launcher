@@ -38,6 +38,7 @@ interface DashboardViewProps {
   selectedVersionId: string;
   onSelectVersion: (id: string) => void;
   config: LaunchConfigModel;
+  detectedAbi: 'arm64-v8a' | 'armeabi-v7a';
   onUpdateConfig: React.Dispatch<React.SetStateAction<LaunchConfigModel>>;
   activeOfflineProfile: OfflineProfile | null;
   componentStatus: ComponentStatusResponse | null;
@@ -115,6 +116,7 @@ export function DashboardView({
   selectedVersionId,
   onSelectVersion,
   config,
+  detectedAbi,
   onUpdateConfig,
   activeOfflineProfile,
   componentStatus,
@@ -131,7 +133,7 @@ export function DashboardView({
 
   const activeVersion = selectedVersionId || manifest?.latest.release || '1.21.4';
   const requiredJava = recommendedJavaForVersion(activeVersion);
-  const maxRamMb = config.targetAbi === 'armeabi-v7a' ? 2048 : 8192;
+  const maxRamMb = detectedAbi === 'armeabi-v7a' ? 2048 : 8192;
   const effectiveRamMb = Math.min(config.allocatedRamMb, maxRamMb);
   const ramRatio = Math.round((effectiveRamMb / maxRamMb) * 100);
 
@@ -215,7 +217,7 @@ export function DashboardView({
           {
             id: 'live-components',
             kind: 'installer' as const,
-            title: `Runtime Components (${config.targetAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'})`,
+            title: `Runtime Components (${detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'})`,
             detail: componentLoading
               ? 'Scanning assets/components/...'
               : `${availableComponents}/${totalComponents} local archives available`,
@@ -356,7 +358,7 @@ export function DashboardView({
                 <p className="truncate font-mono text-sm font-bold nx-tabular text-white">
                   Java {config.javaMajor}{' '}
                   <span className="text-xs font-normal text-slate-400">
-                    ({config.targetAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'})
+                    ({detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7'})
                   </span>
                 </p>
               </div>
@@ -552,7 +554,7 @@ export function DashboardView({
             {manifestError
               ? 'Mojang manifest offline.'
               : isFullyReady
-                ? `All ${availableComponents} archives verified for ${config.targetAbi}.`
+                ? `All ${availableComponents} archives verified for ${detectedAbi}.`
                 : `${availableComponents}/${totalComponents} local archives found. Open Installer to inspect.`}
           </p>
           <button
@@ -595,7 +597,7 @@ export function DashboardView({
               percent={componentsPct}
               label="Local Components"
               valueText={`${availableComponents}/${totalComponents}`}
-              subText={config.targetAbi}
+              subText={detectedAbi}
               icon={<Box className="h-4 w-4 text-sky-300" />}
             />
             <ArcGauge
