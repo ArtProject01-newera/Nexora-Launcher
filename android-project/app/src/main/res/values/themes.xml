@@ -3,10 +3,25 @@
     <style name="Theme.NexoraLauncher" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@color/nexora_bg_canvas</item>
         <item name="android:statusBarColor">@color/nexora_bg_canvas</item>
-        <item name="android:navigationBarColor">@color/nexora_bg_surface</item>
+        <item name="android:navigationBarColor">@color/nexora_bg_sidebar</item>
         <item name="colorPrimary">@color/nexora_accent</item>
-        <item name="colorOnPrimary">#052E16</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorSurface">@color/nexora_bg_surface</item>
         <item name="colorOnSurface">@color/nexora_text_primary</item>
+    </style>
+
+    <style name="NexoraSidebarItem">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/nexora_text_secondary</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:layout_marginBottom">3dp</item>
     </style>
 </resources>

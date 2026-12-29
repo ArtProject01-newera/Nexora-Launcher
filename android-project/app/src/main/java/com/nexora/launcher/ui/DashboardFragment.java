@@ -15,6 +15,7 @@ import com.nexora.launcher.MainActivity;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
 import com.nexora.launcher.auth.MicrosoftAuthManager;
+import com.nexora.launcher.auth.OfflineAccountManager;
 import com.nexora.launcher.engine.MinecraftEngineProvider;
 import com.nexora.launcher.launch.LaunchConfig;
 import com.nexora.launcher.launch.LwjglBridge;
@@ -26,6 +27,7 @@ import java.util.Map;
 
 public class DashboardFragment extends Fragment {
 
+    private TextView txtAccountLabel;
     private TextView txtAccountSummary;
     private TextView txtSelectedVersion;
     private TextView txtRuntimeSummary;
@@ -33,6 +35,7 @@ public class DashboardFragment extends Fragment {
     private MaterialButton btnRefresh;
 
     private MicrosoftAuthManager authManager;
+    private OfflineAccountManager offlineManager;
     private VersionManifestService manifestService;
     private JavaRuntimeManager runtimeManager;
     private LwjglBridge lwjglBridge;
@@ -47,10 +50,12 @@ public class DashboardFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         authManager = new MicrosoftAuthManager(requireContext());
+        offlineManager = new OfflineAccountManager(requireContext());
         manifestService = new VersionManifestService();
         runtimeManager = new JavaRuntimeManager(requireContext());
         lwjglBridge = new LwjglBridge(requireContext(), runtimeManager);
 
+        txtAccountLabel = view.findViewById(R.id.txt_account_label);
         txtAccountSummary = view.findViewById(R.id.txt_account_summary);
         txtSelectedVersion = view.findViewById(R.id.txt_selected_version);
         txtRuntimeSummary = view.findViewById(R.id.txt_runtime_summary);
@@ -97,10 +102,18 @@ public class DashboardFragment extends Fragment {
     }
 
     private void bindState() {
-        MicrosoftAuthManager.MinecraftProfile profile = authManager.getCachedProfile();
-        if (profile != null) {
-            txtAccountSummary.setText(profile.username + " (" + profile.uuid + ")");
+        OfflineAccountManager.OfflineProfile offlineProfile = offlineManager.getActiveProfile();
+        MicrosoftAuthManager.MinecraftProfile msProfile = authManager.getCachedProfile();
+        if (offlineProfile != null) {
+            txtAccountLabel.setText("Offline · Local Only");
+            txtAccountSummary.setText(offlineProfile.username + "\n" + offlineProfile.uuid);
+        } else if (msProfile != null) {
+            txtAccountLabel.setText(authManager.isSessionValid(msProfile)
+                    ? "Microsoft · Verified"
+                    : "Microsoft · Expired");
+            txtAccountSummary.setText(msProfile.username + "\n" + msProfile.uuid);
         } else {
+            txtAccountLabel.setText("Active Account");
             txtAccountSummary.setText(R.string.account_not_signed_in);
         }
 
@@ -147,14 +160,22 @@ public class DashboardFragment extends Fragment {
     }
 
     private void attemptLaunch() {
-        MicrosoftAuthManager.MinecraftProfile profile = authManager.getCachedProfile();
-        if (profile == null) {
-            appendLog("Launch blocked: sign in with an official Microsoft account owning Minecraft Java Edition.");
-            return;
-        }
-        if (!authManager.isSessionValid(profile)) {
-            appendLog("Launch blocked: session expired or entitlement unverified. Refresh your Microsoft account session.");
-            return;
+        OfflineAccountManager.OfflineProfile offlineProfile = offlineManager.getActiveProfile();
+        MicrosoftAuthManager.MinecraftProfile profile;
+        if (offlineProfile != null) {
+            profile = OfflineAccountManager.toLaunchProfile(offlineProfile);
+            appendLog("Using OFFLINE local profile " + offlineProfile.username
+                    + " (single-player / offline-mode only; online servers require Microsoft sign-in).");
+        } else {
+            profile = authManager.getCachedProfile();
+            if (profile == null) {
+                appendLog("Launch blocked: sign in with a Microsoft account or select an Offline profile in Accounts.");
+                return;
+            }
+            if (!authManager.isSessionValid(profile)) {
+                appendLog("Launch blocked: session expired or entitlement unverified. Refresh your Microsoft account session or switch to an Offline profile.");
+                return;
+            }
         }
         String versionId = NexoraSessionState.get().getSelectedVersionId();
         if (versionId == null) {

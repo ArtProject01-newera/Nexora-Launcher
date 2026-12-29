@@ -35,6 +35,14 @@ public class ModsFragment extends Fragment {
     private MaterialButton btnCatResources;
     private MaterialButton btnCatShaders;
 
+    public static ModsFragment newInstance(ContentManager.Category initialCategory) {
+        ModsFragment fragment = new ModsFragment();
+        Bundle args = new Bundle();
+        args.putString("initial_category", initialCategory.name());
+        fragment.setArguments(args);
+        return fragment;
+    }
+
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
@@ -44,6 +52,16 @@ public class ModsFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        if (getArguments() != null) {
+            String catName = getArguments().getString("initial_category");
+            if (catName != null) {
+                try {
+                    activeCategory = ContentManager.Category.valueOf(catName);
+                } catch (IllegalArgumentException ignored) {
+                    activeCategory = ContentManager.Category.MOD;
+                }
+            }
+        }
         contentManager = new ContentManager(NexoraApplication.getInstance().getFileManager());
         loaderInstaller = new ModLoaderInstaller(NexoraApplication.getInstance().getFileManager());
 

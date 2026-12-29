@@ -141,7 +141,7 @@
                 android:backgroundTint="@color/nexora_accent"
                 android:enabled="false"
                 android:text="Install Version"
-                android:textColor="#052E16"
+                android:textColor="#FFFFFF"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 app:cornerRadius="8dp" />

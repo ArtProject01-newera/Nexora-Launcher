@@ -57,11 +57,11 @@ public class JavaRuntimeManager {
     }
 
     /**
-     * Honest ABI guard: never claim ARMv7 supports Java 21 when no verified 32-bit build exists.
+     * Honest ABI guard: never claim ARMv7 supports Java 21/25 when no verified 32-bit build exists.
      */
     public static boolean isJavaSupportedOnAbi(int javaMajor, String abi) {
         if ("arm64-v8a".equals(abi)) {
-            return javaMajor == 8 || javaMajor == 17 || javaMajor == 21;
+            return javaMajor == 8 || javaMajor == 17 || javaMajor == 21 || javaMajor == 25;
         }
         if ("armeabi-v7a".equals(abi)) {
             return javaMajor == 8 || javaMajor == 17;
@@ -102,7 +102,7 @@ public class JavaRuntimeManager {
 
     public List<Integer> getInstalledJavaMajors() {
         List<Integer> found = new ArrayList<>();
-        for (int ver : new int[]{8, 17, 21}) {
+        for (int ver : new int[]{8, 17, 21, 25}) {
             if (isRuntimeComplete(ver)) {
                 found.add(ver);
             }

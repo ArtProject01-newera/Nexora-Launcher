@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, Check, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Plus, RefreshCw, Search } from 'lucide-react';
 import type {
+  DownloadQueueItem,
   ForgePromotions,
   LoaderVersionEntry,
   MojangManifest,
@@ -12,7 +13,10 @@ interface VersionsViewProps {
   manifest: MojangManifest | null;
   loading: boolean;
   error: string | null;
+  selectedVersionId: string;
+  onSelectVersion: (id: string) => void;
   onRefresh: () => void;
+  onQueueDownload: (item: DownloadQueueItem) => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -21,8 +25,16 @@ function formatBytes(bytes?: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-export function VersionsView({ manifest, loading, error, onRefresh }: VersionsViewProps) {
-  const [typeFilter, setTypeFilter] = useState<'release' | 'snapshot' | 'all'>('release');
+export function VersionsView({
+  manifest,
+  loading,
+  error,
+  selectedVersionId,
+  onSelectVersion,
+  onRefresh,
+  onQueueDownload,
+}: VersionsViewProps) {
+  const [typeFilter, setTypeFilter] = useState<'release' | 'snapshot' | 'old' | 'all'>('release');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<MojangVersionEntry | null>(null);
   const [detail, setDetail] = useState<MojangVersionDetail | null>(null);
@@ -33,22 +45,31 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
   const [quiltVersions, setQuiltVersions] = useState<LoaderVersionEntry[]>([]);
   const [forgePromos, setForgePromos] = useState<ForgePromotions | null>(null);
   const [copiedSha, setCopiedSha] = useState(false);
+  const [planStatus, setPlanStatus] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     if (!manifest) return [];
     const q = query.trim().toLowerCase();
     return manifest.versions
-      .filter((v) => (typeFilter === 'all' ? true : v.type === typeFilter))
+      .filter((v) => {
+        if (typeFilter === 'all') return true;
+        if (typeFilter === 'old') return v.type === 'old_beta' || v.type === 'old_alpha';
+        return v.type === typeFilter;
+      })
       .filter((v) => (q ? v.id.toLowerCase().includes(q) : true))
-      .slice(0, 60);
+      .slice(0, 80);
   }, [manifest, typeFilter, query]);
 
   useEffect(() => {
-    if (!selected && manifest?.versions.length) {
+    if (!manifest?.versions.length) return;
+    const match = manifest.versions.find((v) => v.id === selectedVersionId);
+    if (match && selected?.id !== match.id) {
+      setSelected(match);
+    } else if (!selected) {
       const latest = manifest.versions.find((v) => v.id === manifest.latest.release);
       if (latest) setSelected(latest);
     }
-  }, [manifest, selected]);
+  }, [manifest, selectedVersionId, selected]);
 
   useEffect(() => {
     fetch('/api/loaders/forge')
@@ -62,6 +83,7 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
     let cancelled = false;
     setDetailLoading(true);
     setDetailError(null);
+    setPlanStatus(null);
     setFabricVersions([]);
     setQuiltVersions([]);
 
@@ -102,8 +124,15 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
     };
   }, [selected]);
 
-  const forgeRec = selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-recommended`] : undefined;
-  const forgeLatest = selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-latest`] : undefined;
+  const handleSelectEntry = (entry: MojangVersionEntry) => {
+    setSelected(entry);
+    onSelectVersion(entry.id);
+  };
+
+  const forgeRec =
+    selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-recommended`] : undefined;
+  const forgeLatest =
+    selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-latest`] : undefined;
 
   const copySha1 = (sha: string) => {
     navigator.clipboard.writeText(sha);
@@ -140,69 +169,85 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
     a.download = `nexora-install-${detail.id}.json`;
     a.click();
     URL.revokeObjectURL(url);
+
+    onQueueDownload({
+      id: `ver-${detail.id}-${Date.now()}`,
+      kind: 'version',
+      title: `Minecraft ${detail.id} Install Plan`,
+      subtitle: `Java ${detail.javaVersion.majorVersion} · ${formatBytes(detail.client?.size)}`,
+      versionId: detail.id,
+      addedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      status: 'exported',
+    });
+    setPlanStatus(`Exported nexora-install-${detail.id}.json and added to Downloads.`);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="nx-fade-in space-y-5">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
-            Versions &amp; Mod Loaders
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+            Minecraft Versions
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Live official data from Mojang, Fabric Meta, Quilt Meta, and Forge Promotions.
+            Official Mojang releases, snapshots, legacy builds, and compatible mod loaders.
           </p>
         </div>
         <button
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex min-h-[40px] items-center gap-2 self-start whitespace-nowrap rounded-lg border border-[#1F2A38] bg-[#111720] px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-500 disabled:opacity-50"
+          className="inline-flex min-h-[40px] items-center gap-2 self-start whitespace-nowrap rounded-xl border border-white/15 bg-[#121629] px-4 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-purple-400/60 disabled:opacity-50"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh Manifest
         </button>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-800/70 bg-rose-950/30 p-4 text-sm text-rose-200">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-4 text-sm text-rose-200">
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Version List */}
-        <div className="flex flex-col overflow-hidden rounded-xl border border-[#1F2A38] bg-[#111720] lg:col-span-5">
-          <div className="space-y-3 border-b border-[#1F2A38] p-4">
+        <div className="nx-panel flex flex-col overflow-hidden rounded-2xl lg:col-span-5">
+          <div className="space-y-3 border-b border-white/10 p-4">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter version ID (e.g. 1.21, 1.16.5)"
-                className="w-full rounded-lg border border-[#1F2A38] bg-[#0B0F14] py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                placeholder="Search version (e.g. 1.21, 1.16.5, b1.7.3)"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0E1A] py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-purple-500 focus:outline-none"
               />
             </div>
-            <div className="flex items-center gap-1 rounded-lg bg-[#0B0F14] p-1">
-              {(['release', 'snapshot', 'all'] as const).map((tab) => (
+            <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#0B0E1A] p-1">
+              {([
+                ['release', 'Release'],
+                ['snapshot', 'Snapshot'],
+                ['old', 'Old'],
+                ['all', 'All'],
+              ] as const).map(([tab, label]) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setTypeFilter(tab)}
-                  className={`flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                  className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                     typeFilter === tab
-                      ? 'bg-[#161F2B] text-slate-100'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-purple-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  {tab === 'all' ? 'All' : `${tab}s`}
+                  {label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="max-h-[540px] divide-y divide-[#1F2A38] overflow-y-auto">
+          <div className="max-h-[480px] divide-y divide-white/5 overflow-y-auto">
             {loading && !manifest ? (
               <div className="p-6 text-sm text-slate-400">Loading official Mojang manifest...</div>
             ) : filtered.length === 0 ? (
@@ -214,21 +259,21 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
                   <button
                     key={entry.id}
                     type="button"
-                    onClick={() => setSelected(entry)}
+                    onClick={() => handleSelectEntry(entry)}
                     className={`flex w-full items-center justify-between px-4 py-3 text-left transition-colors ${
                       active
-                        ? 'bg-emerald-500/10 text-emerald-300'
-                        : 'text-slate-200 hover:bg-[#161F2B]'
+                        ? 'bg-purple-500/15 text-purple-200'
+                        : 'text-slate-200 hover:bg-[#191E36]'
                     }`}
                   >
                     <div>
-                      <p className="font-mono text-sm font-medium tabular-nums">{entry.id}</p>
-                      <p className="text-xs text-slate-500">
-                        {entry.type} · {entry.releaseTime.slice(0, 10)}
+                      <p className="font-mono text-sm font-semibold tabular-nums">{entry.id}</p>
+                      <p className="text-xs text-slate-400">
+                        {entry.type.replace('_', ' ')} · {entry.releaseTime.slice(0, 10)}
                       </p>
                     </div>
-                    <span className="font-mono text-xs text-slate-500">
-                      {entry.sha1.slice(0, 7)}
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {active ? 'Selected' : entry.sha1.slice(0, 7)}
                     </span>
                   </button>
                 );
@@ -238,141 +283,154 @@ export function VersionsView({ manifest, loading, error, onRefresh }: VersionsVi
         </div>
 
         {/* Version Detail Inspector */}
-        <div className="space-y-6 lg:col-span-7">
-          <div className="rounded-xl border border-[#1F2A38] bg-[#111720] p-6">
-            {!selected ? (
-              <p className="text-sm text-slate-400">Select a Minecraft version to inspect official metadata.</p>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#1F2A38] pb-4">
-                  <div>
-                    <p className="text-xs text-slate-400">
-                      Official Mojang Metadata · {selected.type}
-                    </p>
-                    <h2 className="mt-1 font-mono text-2xl font-bold text-slate-100">
-                      Minecraft {selected.id}
-                    </h2>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={exportInstallPlan}
-                      disabled={!detail}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Install Plan JSON
-                    </button>
-                    <a
-                      href={selected.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#1F2A38] bg-[#161F2B] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500"
-                    >
-                      Raw JSON
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
+        <div className="nx-panel rounded-2xl p-5 sm:p-6 lg:col-span-7">
+          {!selected ? (
+            <p className="text-sm text-slate-400">
+              Select a Minecraft version to inspect official metadata.
+            </p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
+                <div>
+                  <p className="text-xs text-purple-300">
+                    Official Mojang Metadata · {selected.type.replace('_', ' ')}
+                  </p>
+                  <h2 className="mt-1 font-display text-2xl font-bold text-white">
+                    Minecraft {selected.id}
+                  </h2>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={exportInstallPlan}
+                    disabled={!detail}
+                    className="nx-play-btn inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Export &amp; Queue Plan
+                  </button>
+                  <a
+                    href={selected.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#191E36] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-purple-400/50"
+                  >
+                    Raw JSON
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
 
-                {detailLoading ? (
-                  <p className="mt-5 text-sm text-slate-400">Fetching version JSON...</p>
-                ) : detailError ? (
-                  <p className="mt-5 text-sm text-rose-300">Error: {detailError}</p>
-                ) : detail ? (
-                  <div className="mt-5 space-y-5">
-                    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <dt className="text-xs text-slate-500">Required Java Runtime</dt>
-                        <dd className="mt-1 font-mono text-base font-semibold tabular-nums text-emerald-400">
-                          Java {detail.javaVersion.majorVersion}
-                        </dd>
-                        <dd className="mt-0.5 text-xs text-slate-400">
-                          {detail.javaVersion.majorVersion === 21
-                            ? 'ARM64 supported · ARMv7 requires caution'
-                            : 'ARM64 & ARMv7 supported when JRE is packaged'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-slate-500">Client JAR Size</dt>
-                        <dd className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-100">
-                          {formatBytes(detail.client?.size)}
-                        </dd>
-                        <dd className="mt-0.5 text-xs tabular-nums text-slate-400">
-                          {detail.libraryCount} libraries · Assets {formatBytes(detail.assetIndex?.totalSize)} · Log XML {detail.loggingFile?.id ?? 'none'}
-                        </dd>
-                      </div>
-                    </dl>
+              {planStatus && (
+                <div className="mt-4 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 py-2.5 text-xs text-purple-200">
+                  {planStatus}
+                </div>
+              )}
 
-                    {detail.client?.sha1 && (
-                      <div className="border-t border-[#1F2A38] pt-4">
-                        <p className="text-xs text-slate-500">Official Client SHA-1 Checksum</p>
-                        <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-[#1F2A38] bg-[#0B0F14] px-3 py-2">
-                          <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-300">
-                            {detail.client.sha1}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => copySha1(detail.client!.sha1!)}
-                            className="shrink-0 text-slate-400 hover:text-emerald-400"
-                            aria-label="Copy SHA-1 checksum"
-                          >
-                            {copiedSha ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                          </button>
-                        </div>
-                      </div>
-                    )}
+              {detailLoading ? (
+                <p className="mt-5 text-sm text-slate-400">Fetching version JSON...</p>
+              ) : detailError ? (
+                <p className="mt-5 text-sm text-rose-300">Error: {detailError}</p>
+              ) : detail ? (
+                <div className="mt-5 space-y-5">
+                  <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl bg-[#0B0E1A] p-4">
+                      <dt className="text-xs text-slate-400">Required Java Runtime</dt>
+                      <dd className="mt-1 font-mono text-lg font-bold tabular-nums text-purple-300">
+                        Java {detail.javaVersion.majorVersion}
+                      </dd>
+                      <dd className="mt-0.5 text-xs text-slate-500">
+                        {detail.javaVersion.majorVersion === 21
+                          ? 'ARM64 supported · ARMv7 requires caution'
+                          : 'ARM64 & ARMv7 supported with JRE'}
+                      </dd>
+                    </div>
+                    <div className="rounded-xl bg-[#0B0E1A] p-4">
+                      <dt className="text-xs text-slate-400">Client JAR Size</dt>
+                      <dd className="mt-1 font-mono text-lg font-bold tabular-nums text-white">
+                        {formatBytes(detail.client?.size)}
+                      </dd>
+                      <dd className="mt-0.5 text-xs tabular-nums text-slate-500">
+                        {detail.libraryCount} libraries · Assets {formatBytes(detail.assetIndex?.totalSize)}
+                      </dd>
+                    </div>
+                  </dl>
 
-                    {/* Official Mod Loaders */}
-                    <div className="divide-y divide-[#1F2A38] border-t border-[#1F2A38]">
-                      <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                        <div>
-                          <p className="text-sm font-medium text-slate-200">Fabric Loader</p>
-                          <p className="text-xs text-slate-500">meta.fabricmc.net</p>
-                        </div>
-                        <p className="font-mono text-xs text-slate-300">
-                          {fabricVersions[0]?.loader?.version
-                            ? `Latest ${fabricVersions[0].loader.version}`
-                            : 'No build listed for this version'}
-                        </p>
-                      </div>
-                      <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                        <div>
-                          <p className="text-sm font-medium text-slate-200">Quilt Loader</p>
-                          <p className="text-xs text-slate-500">meta.quiltmc.org</p>
-                        </div>
-                        <p className="font-mono text-xs text-slate-300">
-                          {quiltVersions[0]?.loader?.version
-                            ? `Latest ${quiltVersions[0].loader.version}`
-                            : 'No build listed for this version'}
-                        </p>
-                      </div>
-                      <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                        <div>
-                          <p className="text-sm font-medium text-slate-200">Minecraft Forge</p>
-                          <p className="text-xs text-slate-500">files.minecraftforge.net</p>
-                        </div>
-                        <p className="font-mono text-xs text-slate-300">
-                          {forgeRec
-                            ? `Recommended ${forgeRec}`
-                            : forgeLatest
-                              ? `Latest ${forgeLatest}`
-                              : 'No promo build listed'}
-                        </p>
+                  {detail.client?.sha1 && (
+                    <div>
+                      <p className="text-xs text-slate-400">Official Client SHA-1 Checksum</p>
+                      <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-2.5">
+                        <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-300">
+                          {detail.client.sha1}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copySha1(detail.client!.sha1!)}
+                          className="shrink-0 text-slate-400 hover:text-purple-300"
+                          aria-label="Copy SHA-1 checksum"
+                        >
+                          {copiedSha ? (
+                            <Check className="h-4 w-4 text-purple-300" />
+                          ) : (
+                            <Copy className="h-4 w-4" />
+                          )}
+                        </button>
                       </div>
                     </div>
+                  )}
 
-                    {detail.client?.url && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1F2A38] pt-4 text-xs text-slate-400">
-                        <span>Main class: <code className="text-slate-200">{detail.mainClass ?? '—'}</code></span>
-                        <span className="text-emerald-400">Official Mojang host verified</span>
+                  {/* Official Mod Loaders */}
+                  <div className="divide-y divide-white/10 border-t border-white/10">
+                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Fabric Loader</p>
+                        <p className="text-xs text-slate-500">meta.fabricmc.net</p>
                       </div>
-                    )}
+                      <p className="font-mono text-xs text-slate-200">
+                        {fabricVersions[0]?.loader?.version
+                          ? `Latest ${fabricVersions[0].loader.version}`
+                          : 'No build listed'}
+                      </p>
+                    </div>
+                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Quilt Loader</p>
+                        <p className="text-xs text-slate-500">meta.quiltmc.org</p>
+                      </div>
+                      <p className="font-mono text-xs text-slate-200">
+                        {quiltVersions[0]?.loader?.version
+                          ? `Latest ${quiltVersions[0].loader.version}`
+                          : 'No build listed'}
+                      </p>
+                    </div>
+                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Minecraft Forge</p>
+                        <p className="text-xs text-slate-500">files.minecraftforge.net</p>
+                      </div>
+                      <p className="font-mono text-xs text-slate-200">
+                        {forgeRec
+                          ? `Recommended ${forgeRec}`
+                          : forgeLatest
+                            ? `Latest ${forgeLatest}`
+                            : 'No promo build listed'}
+                      </p>
+                    </div>
                   </div>
-                ) : null}
-              </>
-            )}
-          </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-xs text-slate-400">
+                    <span>
+                      Main class: <code className="text-slate-200">{detail.mainClass ?? '—'}</code>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-purple-300">
+                      <Download className="h-3.5 w-3.5" />
+                      Install on Android via Versions tab
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
     </div>

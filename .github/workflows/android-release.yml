@@ -1,4 +1,4 @@
-name: NEXORA Launcher Android Release CI
+name: NEXORA Launcher Android Build & Release CI
 
 on:
   push:
@@ -13,10 +13,6 @@ on:
       - '.github/workflows/android-release.yml'
   workflow_dispatch:
     inputs:
-      build_universal:
-        description: 'Build universal APK (ARM64 + ARMv7)'
-        required: false
-        default: 'true'
       enable_ndk:
         description: 'Compile optional CMake JNI bridge (requires NDK)'
         required: false
@@ -63,23 +59,21 @@ jobs:
           fi
           echo "Credential scan passed."
 
-      - name: Run JUnit unit tests
-        run: gradle testDebugUnitTest --no-daemon
+      - name: Run JUnit unit tests (ARM64 & ARMv7 flavors)
+        run: gradle testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
 
-      - name: Upload unit test report
+      - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nexora-unit-test-reports
-          path: android-project/app/build/reports/tests/testDebugUnitTest/
+          path: android-project/app/build/reports/tests/
           if-no-files-found: warn
 
-  build-release-apks:
-    name: Build & Verify Release APKs (ARM64, ARMv7, Universal)
+  build-debug-apks:
+    name: Build & Verify Debug APKs (ARM64 & ARMv7)
     needs: audit-and-test
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     defaults:
       run:
         working-directory: android-project
@@ -101,85 +95,213 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Decode Release Keystore (when configured in secrets)
-        if: ${{ env.NEXORA_KEYSTORE_BASE64 != '' }}
+      - name: Build ARM64 & ARMv7 Debug APKs
+        env:
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+        run: |
+          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
+          gradle assembleArm64Debug assembleArmv7Debug \
+            -Pnexora.enableNdk="$ENABLE_NDK" \
+            --no-daemon
+
+      - name: Verify Debug APK flags, ABI isolation & checksums
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          A64="app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Debug.apk"
+          A32="app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Debug.apk"
+
+          test -s "$A64" || { echo "ERROR: Missing or empty $A64"; exit 1; }
+          test -s "$A32" || { echo "ERROR: Missing or empty $A32"; exit 1; }
+
+          # Enforce debuggable=true on both Debug APKs
+          "$BUILD_TOOLS/aapt2" dump badging "$A64" | grep -q "application-debuggable" || { echo "ERROR: ARM64 Debug APK is not debuggable!"; exit 1; }
+          "$BUILD_TOOLS/aapt2" dump badging "$A32" | grep -q "application-debuggable" || { echo "ERROR: ARMv7 Debug APK is not debuggable!"; exit 1; }
+
+          # Enforce strict ABI isolation
+          if unzip -l "$A64" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARM64 native library leaked into NEXORA-ARM64-Debug.apk!"
+            exit 1
+          fi
+          if unzip -l "$A32" | grep -E "lib/(arm64-v8a|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARMv7 native library leaked into NEXORA-ARMv7-Debug.apk!"
+            exit 1
+          fi
+
+          mkdir -p dist-checksums
+          sha256sum "$A64" "$A32" | tee dist-checksums/SHA256SUMS-DEBUG.txt
+          H64=$(sha256sum "$A64" | awk '{print $1}')
+          H32=$(sha256sum "$A32" | awk '{print $1}')
+          if [ "$H64" = "$H32" ]; then
+            echo "ERROR: ARM64 Debug and ARMv7 Debug APKs must be distinct!"
+            exit 1
+          fi
+          echo "Verified NEXORA-ARM64-Debug.apk and NEXORA-ARMv7-Debug.apk."
+
+      - name: Upload NEXORA-ARM64-Debug.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-ARM64-Debug
+          path: android-project/app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Debug.apk
+          if-no-files-found: error
+
+      - name: Upload NEXORA-ARMv7-Debug.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-ARMv7-Debug
+          path: android-project/app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Debug.apk
+          if-no-files-found: error
+
+      - name: Upload Debug SHA-256 Checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-debug-sha256sums
+          path: android-project/dist-checksums/SHA256SUMS-DEBUG.txt
+          if-no-files-found: error
+
+  build-release-apks:
+    name: Build, Sign & Verify Release APKs (ARM64 & ARMv7)
+    needs: audit-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android-project
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Release Keystore secrets exist (never use debug keystore)
+        env:
+          KS_B64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NEXORA_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KS_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "ERROR: Missing Release signing secrets (NEXORA_KEYSTORE_BASE64, NEXORA_KEYSTORE_PASSWORD, NEXORA_KEY_ALIAS, NEXORA_KEY_PASSWORD)."
+            echo "Refusing to build Release APKs with debug or missing keystore."
+            exit 1
+          fi
+          echo "All required Release signing secrets are configured."
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Decode Release Keystore
         env:
           NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
         run: |
           echo "$NEXORA_KEYSTORE_BASE64" | base64 --decode > /tmp/nexora-release.jks
+          test -s /tmp/nexora-release.jks || { echo "ERROR: Decoded release keystore is empty."; exit 1; }
 
-      - name: Build Debug & Release APKs (arm64-v8a, armeabi-v7a, optional universal)
+      - name: Build signed ARM64 & ARMv7 Release APKs (R8 enabled)
         env:
           MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
-          NEXORA_KEYSTORE_PATH: ${{ secrets.NEXORA_KEYSTORE_BASE64 != '' && '/tmp/nexora-release.jks' || '' }}
+          NEXORA_KEYSTORE_PATH: /tmp/nexora-release.jks
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
-          ENABLE_UNIV="${{ github.event.inputs.build_universal || 'true' }}"
           ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
-          gradle assembleDebug assembleRelease \
-            -Pnexora.enableUniversalApk="$ENABLE_UNIV" \
+          gradle assembleArm64Release assembleArmv7Release \
             -Pnexora.enableNdk="$ENABLE_NDK" \
+            -Pnexora.requireReleaseSigning=true \
             --no-daemon
 
-      - name: Verify APK badging, signatures, ABI packaging & SHA-256 checksums
+      - name: Verify Release signing, non-debuggable, ABI isolation & checksums
         run: |
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          mkdir -p dist-checksums
-          : > dist-checksums/SHA256SUMS.txt
+          R64="app/build/outputs/apk/arm64/release/NEXORA-ARM64-Release.apk"
+          R32="app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Release.apk"
 
-          for variant in debug release; do
-            for apk in app/build/outputs/apk/"$variant"/*.apk; do
-              [ -f "$apk" ] || continue
-              echo "=== Inspecting $apk ==="
-              ls -lh "$apk"
-              "$BUILD_TOOLS/aapt2" dump badging "$apk" | head -n 25
-              if [ "$variant" = "release" ] && [ -f /tmp/nexora-release.jks ]; then
-                "$BUILD_TOOLS/apksigner" verify --print-certs "$apk"
-              fi
-              sha256sum "$apk" | tee -a dist-checksums/SHA256SUMS.txt
-            done
+          test -s "$R64" || { echo "ERROR: Missing or empty $R64"; exit 1; }
+          test -s "$R32" || { echo "ERROR: Missing or empty $R32"; exit 1; }
+
+          # Release APKs must NOT be debuggable
+          if "$BUILD_TOOLS/aapt2" dump badging "$R64" | grep -q "application-debuggable"; then
+            echo "ERROR: ARM64 Release APK must not be debuggable!"
+            exit 1
+          fi
+          if "$BUILD_TOOLS/aapt2" dump badging "$R32" | grep -q "application-debuggable"; then
+            echo "ERROR: ARMv7 Release APK must not be debuggable!"
+            exit 1
+          fi
+
+          # Enforce strict ABI isolation
+          if unzip -l "$R64" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARM64 native library leaked into NEXORA-ARM64-Release.apk!"
+            exit 1
+          fi
+          if unzip -l "$R32" | grep -E "lib/(arm64-v8a|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARMv7 native library leaked into NEXORA-ARMv7-Release.apk!"
+            exit 1
+          fi
+
+          # Verify real release signature (reject debug keystore certificates)
+          for apk in "$R64" "$R32"; do
+            echo "=== Verifying signature for $apk ==="
+            CERT_INFO=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk")
+            echo "$CERT_INFO"
+            if echo "$CERT_INFO" | grep -qi "CN=Android Debug"; then
+              echo "ERROR: $apk is signed with the Android Debug keystore! Rejected."
+              exit 1
+            fi
           done
+
+          mkdir -p dist-checksums
+          sha256sum "$R64" "$R32" | tee dist-checksums/SHA256SUMS-RELEASE.txt
+          H64=$(sha256sum "$R64" | awk '{print $1}')
+          H32=$(sha256sum "$R32" | awk '{print $1}')
+          if [ "$H64" = "$H32" ]; then
+            echo "ERROR: ARM64 Release and ARMv7 Release APKs must be distinct!"
+            exit 1
+          fi
+          echo "Verified signed NEXORA-ARM64-Release.apk and NEXORA-ARMv7-Release.apk."
 
       - name: Remove temporary keystore
         if: always()
         run: rm -f /tmp/nexora-release.jks
 
-      - name: Upload ARM64 Release APK
+      - name: Upload NEXORA-ARM64-Release.apk
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-launcher-arm64-v8a-release
-          path: android-project/app/build/outputs/apk/release/*arm64-v8a*.apk
+          name: NEXORA-ARM64-Release
+          path: android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Release.apk
           if-no-files-found: error
 
-      - name: Upload ARMv7 Release APK
+      - name: Upload NEXORA-ARMv7-Release.apk
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-launcher-armeabi-v7a-release
-          path: android-project/app/build/outputs/apk/release/*armeabi-v7a*.apk
+          name: NEXORA-ARMv7-Release
+          path: android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Release.apk
           if-no-files-found: error
 
-      - name: Upload Universal Release APK
-        if: ${{ (github.event.inputs.build_universal || 'true') == 'true' }}
+      - name: Upload R8/ProGuard Mapping Files
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-launcher-universal-release
-          path: android-project/app/build/outputs/apk/release/*universal*.apk
-          if-no-files-found: error
+          name: nexora-release-r8-mappings
+          path: |
+            android-project/app/build/outputs/mapping/arm64Release/mapping.txt
+            android-project/app/build/outputs/mapping/armv7Release/mapping.txt
+          if-no-files-found: warn
 
-      - name: Upload Debug APKs (installable test builds)
+      - name: Upload Release SHA-256 Checksums
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-launcher-debug-apks
-          path: android-project/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload SHA-256 Checksums
-        uses: actions/upload-artifact@v4
-        with:
-          name: nexora-launcher-sha256sums
-          path: android-project/dist-checksums/SHA256SUMS.txt
+          name: nexora-release-sha256sums
+          path: android-project/dist-checksums/SHA256SUMS-RELEASE.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release on version tags
@@ -187,6 +309,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            android-project/app/build/outputs/apk/release/*.apk
-            android-project/dist-checksums/SHA256SUMS.txt
+            android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Release.apk
+            android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Release.apk
+            android-project/dist-checksums/SHA256SUMS-RELEASE.txt
           generate_release_notes: true

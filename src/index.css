@@ -6,12 +6,23 @@
     --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-body: 'DM Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    --nx-canvas: #080a14;
+    --nx-sidebar: #0c0f1d;
+    --nx-surface: #121629;
+    --nx-surface-glass: rgba(16, 20, 38, 0.78);
+    --nx-elevated: #191e36;
+    --nx-border: rgba(167, 139, 250, 0.14);
+    --nx-purple: #8b5cf6;
+    --nx-purple-bright: #a855f7;
+    --nx-purple-deep: #6d28d9;
   }
 
   body {
     font-family: var(--font-body);
-    background-color: #0b0f14;
-    color: #f1f5f9;
+    background-color: var(--nx-canvas);
+    color: #f8fafc;
+    overflow-x: hidden;
   }
 
   h1, h2, h3, h4 {
@@ -21,4 +32,76 @@
   code, pre, .font-mono {
     font-family: var(--font-mono);
   }
+
+  /* Slim dark scrollbar matching the PC gaming launcher look */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0a0d19;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(139, 92, 246, 0.35);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(168, 85, 247, 0.55);
+  }
+}
+
+.nx-glass {
+  background: var(--nx-surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--nx-border);
+}
+
+.nx-panel {
+  background: var(--nx-surface);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.nx-play-btn {
+  background: linear-gradient(135deg, #a855f7 0%, #7c3aed 65%, #6d28d9 100%);
+  box-shadow: 0 10px 28px -6px rgba(124, 58, 237, 0.65);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.nx-play-btn:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 14px 34px -6px rgba(168, 85, 247, 0.78);
+  transform: translateY(-1px);
+}
+
+.nx-play-btn:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.nx-nav-active {
+  background: linear-gradient(90deg, #9333ea 0%, #6d28d9 100%);
+  box-shadow: 0 6px 20px -6px rgba(147, 51, 234, 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-play-btn,
+  .nx-fade-in {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@keyframes nxFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nx-fade-in {
+  animation: nxFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }

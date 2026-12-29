@@ -1,40 +1,175 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/nexora_bg_canvas">
+    android:background="@color/nexora_bg_canvas"
+    android:orientation="horizontal">
 
+    <!-- Vertical Left Gaming Sidebar -->
+    <LinearLayout
+        android:id="@+id/sidebar_container"
+        android:layout_width="196dp"
+        android:layout_height="match_parent"
+        android:background="@color/nexora_bg_sidebar"
+        android:orientation="vertical"
+        android:paddingStart="10dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp">
+
+        <!-- Brand Lockup -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingBottom="10dp">
+
+            <ImageView
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:adjustViewBounds="true"
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitCenter"
+                android:src="@drawable/nexora_logo_symbol" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NEXORA"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Launcher"
+                    android:textColor="@color/nexora_accent_bright"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Scrollable 10-Item Vertical Navigation -->
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/side_installer"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_installer" />
+
+                <TextView
+                    android:id="@+id/side_home"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_dashboard" />
+
+                <TextView
+                    android:id="@+id/side_versions"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_versions" />
+
+                <TextView
+                    android:id="@+id/side_accounts"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_account" />
+
+                <TextView
+                    android:id="@+id/side_mods"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_mods" />
+
+                <TextView
+                    android:id="@+id/side_resourcepacks"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_resourcepacks" />
+
+                <TextView
+                    android:id="@+id/side_shaders"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_shaders" />
+
+                <TextView
+                    android:id="@+id/side_downloads"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_downloads" />
+
+                <TextView
+                    android:id="@+id/side_settings"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_settings" />
+
+                <TextView
+                    android:id="@+id/side_files"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_files" />
+
+                <TextView
+                    android:id="@+id/side_about"
+                    style="@style/NexoraSidebarItem"
+                    android:text="@string/nav_about" />
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- Bottom Version Card -->
+        <LinearLayout
+            android:id="@+id/sidebar_version_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_sidebar_item_active"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="NEXORA"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txt_sidebar_version"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="v0.1.0-alpha"
+                android:textColor="#E9D5FF"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="@color/nexora_border" />
+
+    <!-- Right Content Viewport -->
     <FrameLayout
         android:id="@+id/fragment_container"
         android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toTopOf="@+id/nav_divider"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:layout_height="match_parent"
+        android:layout_weight="1" />
 
-    <View
-        android:id="@+id/nav_divider"
-        android:layout_width="0dp"
-        android:layout_height="1dp"
-        android:background="@color/nexora_border"
-        app:layout_constraintBottom_toTopOf="@+id/bottom_navigation"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
-
-    <com.google.android.material.bottomnavigation.BottomNavigationView
-        android:id="@+id/bottom_navigation"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:background="@color/nexora_bg_surface"
-        app:itemActiveIndicatorStyle="@null"
-        app:itemIconTint="@color/bottom_nav_tint"
-        app:itemTextColor="@color/bottom_nav_tint"
-        app:labelVisibilityMode="labeled"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:menu="@menu/bottom_nav_menu" />
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+</LinearLayout>

@@ -14,10 +14,10 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 JNI_ROOT="$ROOT_DIR/app/src/main/jniLibs"
 FAILED=0
 
-check_abi() {
+check_abi_dir() {
   local abi="$1"
   local expected_pattern="$2"
-  local dir="$JNI_ROOT/$abi"
+  local dir="$3"
 
   echo "=== Auditing $abi ($dir) ==="
   if [ ! -d "$dir" ]; then
@@ -42,8 +42,10 @@ check_abi() {
   fi
 }
 
-check_abi "arm64-v8a" "ARM aarch64"
-check_abi "armeabi-v7a" "ARM, EABI5 version 1.*32-bit"
+check_abi_dir "arm64-v8a" "ARM aarch64" "$ROOT_DIR/app/src/arm64/jniLibs/arm64-v8a"
+check_abi_dir "armeabi-v7a" "ARM, EABI5 version 1.*32-bit" "$ROOT_DIR/app/src/armv7/jniLibs/armeabi-v7a"
+check_abi_dir "arm64-v8a" "ARM aarch64" "$JNI_ROOT/arm64-v8a"
+check_abi_dir "armeabi-v7a" "ARM, EABI5 version 1.*32-bit" "$JNI_ROOT/armeabi-v7a"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "ABI audit FAILED."

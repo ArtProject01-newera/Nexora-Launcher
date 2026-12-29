@@ -56,4 +56,69 @@ public class AuthAndContentTest {
         assertFalse(ContentManager.isOfficialModrinthUrl("http://cdn.modrinth.com/sodium.jar"));
         assertFalse(ContentManager.isOfficialModrinthUrl("https://unknown.example.net/sodium.jar"));
     }
+
+    @Test
+    public void validatesOfflineUsernamesAndDeterministicUuid() {
+        assertEquals(null, com.nexora.launcher.auth.OfflineAccountManager.validateUsername("Steve_2026"));
+        assertTrue(com.nexora.launcher.auth.OfflineAccountManager.validateUsername("ab") != null);
+        assertTrue(com.nexora.launcher.auth.OfflineAccountManager.validateUsername("this_name_is_too_long") != null);
+        assertTrue(com.nexora.launcher.auth.OfflineAccountManager.validateUsername("Bad Name!") != null);
+
+        String u1 = com.nexora.launcher.auth.OfflineAccountManager.generateOfflineUuid("Steve");
+        String u2 = com.nexora.launcher.auth.OfflineAccountManager.generateOfflineUuid("Steve");
+        String expected = java.util.UUID.nameUUIDFromBytes(
+                "OfflinePlayer:Steve".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        ).toString();
+        assertEquals(expected, u1);
+        assertEquals(u1, u2);
+        assertFalse(u1.equals(com.nexora.launcher.auth.OfflineAccountManager.generateOfflineUuid("Alex")));
+
+        com.nexora.launcher.auth.OfflineAccountManager.OfflineProfile offline =
+                new com.nexora.launcher.auth.OfflineAccountManager.OfflineProfile("id-1", "Steve", u1, 0L);
+        MicrosoftAuthManager.MinecraftProfile launch =
+                com.nexora.launcher.auth.OfflineAccountManager.toLaunchProfile(offline);
+        assertFalse(launch.entitlementVerified);
+        assertEquals("", launch.accessToken);
+        assertEquals(u1, launch.uuid);
+        assertEquals("Steve", launch.username);
+    }
+
+    @Test
+    public void verifiesComponentInstallerCatalogAndZipSlipGuard() throws Exception {
+        java.util.List<com.nexora.launcher.runtime.ComponentInstallerManager.ComponentSpec> arm64 =
+                com.nexora.launcher.runtime.ComponentInstallerManager.buildCatalogForAbi("arm64-v8a");
+        assertEquals(9, arm64.size());
+
+        java.util.List<com.nexora.launcher.runtime.ComponentInstallerManager.ComponentState> states =
+                new java.util.ArrayList<>();
+        for (com.nexora.launcher.runtime.ComponentInstallerManager.ComponentSpec spec : arm64) {
+            com.nexora.launcher.runtime.ComponentInstallerManager.ComponentState st =
+                    new com.nexora.launcher.runtime.ComponentInstallerManager.ComponentState(spec);
+            states.add(st);
+        }
+        // Missing all mandatory packages -> PASANG must be disabled
+        assertFalse(com.nexora.launcher.runtime.ComponentInstallerManager.canStartInstall(states));
+
+        // Mark all mandatory packages available -> PASANG may enable
+        for (com.nexora.launcher.runtime.ComponentInstallerManager.ComponentState st : states) {
+            if (st.spec.mandatory) {
+                st.sourceKind = com.nexora.launcher.runtime.ComponentInstallerManager.SourceKind.APK_ASSET;
+            }
+        }
+        assertTrue(com.nexora.launcher.runtime.ComponentInstallerManager.canStartInstall(states));
+
+        // Mark all installed -> nothing pending, PASANG disables again
+        for (com.nexora.launcher.runtime.ComponentInstallerManager.ComponentState st : states) {
+            st.status = com.nexora.launcher.runtime.ComponentInstallerManager.Status.INSTALLED;
+        }
+        assertFalse(com.nexora.launcher.runtime.ComponentInstallerManager.canStartInstall(states));
+
+        java.io.File root = new java.io.File("/tmp/nexora_test_root");
+        assertTrue(com.nexora.launcher.runtime.ComponentInstallerManager.isSafeZipTarget(
+                root, new java.io.File(root, "lib/liblwjgl.so")));
+        assertFalse(com.nexora.launcher.runtime.ComponentInstallerManager.isSafeZipTarget(
+                root, new java.io.File(root, "../evil.so")));
+        assertEquals("00ff0a", com.nexora.launcher.runtime.ComponentInstallerManager.toHexSha256(
+                new byte[]{0x00, (byte) 0xff, 0x0a}));
+    }
 }

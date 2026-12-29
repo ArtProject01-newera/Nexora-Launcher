@@ -50,10 +50,6 @@ public class SettingsFragment extends Fragment {
         runtimeManager = new JavaRuntimeManager(requireContext());
         config = LaunchConfig.loadOrDefault(requireContext(), NexoraSessionState.get().getSelectedVersionId());
 
-        TextView txtAbi = view.findViewById(R.id.txt_settings_abi);
-        String abi = runtimeManager.getPrimaryAbi();
-        txtAbi.setText("Device ABI: " + abi + (runtimeManager.isArmV7() ? " (32-bit limits applied)" : " (64-bit)"));
-
         seekRam = view.findViewById(R.id.seek_ram_mb);
         seekRes = view.findViewById(R.id.seek_resolution);
         txtRamValue = view.findViewById(R.id.txt_ram_value);
@@ -136,7 +132,7 @@ public class SettingsFragment extends Fragment {
             txtFeedback.setText("Saved with warning: Zink (Vulkan) requires arm64-v8a.");
         } else {
             txtFeedback.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_accent));
-            txtFeedback.setText("Settings saved for " + abi + ".");
+            txtFeedback.setText("Settings saved.");
         }
         config.save(requireContext());
     }

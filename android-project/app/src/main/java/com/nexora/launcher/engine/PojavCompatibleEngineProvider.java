@@ -124,6 +124,12 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
             Map<String, String> environment,
             LaunchCallback callback
     ) {
+        String authMode = environment != null ? environment.get("NEXORA_AUTH_MODE") : null;
+        if ("offline".equals(authMode)) {
+            callback.onLog("Auth mode: OFFLINE (local UUID only, single-player / offline-mode servers only).");
+        } else if ("microsoft".equals(authMode)) {
+            callback.onLog("Auth mode: MICROSOFT (official verified session).");
+        }
         InitCheckReport report = runInitializationDiagnostics(context, config);
         for (String line : report.lines) {
             callback.onLog(line);

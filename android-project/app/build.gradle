@@ -2,8 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
-def enableUniversal = (project.findProperty('nexora.enableUniversalApk') ?: 'true').toBoolean()
 def enableNdk = (project.findProperty('nexora.enableNdk') ?: 'false').toBoolean()
+def requireReleaseSigning = (project.findProperty('nexora.requireReleaseSigning') ?: 'false').toBoolean()
+def baseVersionCode = (project.findProperty('nexora.versionCode') ?: '100').toInteger()
+def baseVersionName = (project.findProperty('nexora.versionName') ?: '0.1.0-alpha').toString()
+
+def releaseKeystorePath = System.getenv('NEXORA_KEYSTORE_PATH') ?: ''
+def releaseKeystorePassword = System.getenv('NEXORA_KEYSTORE_PASSWORD') ?: ''
+def releaseKeyAlias = System.getenv('NEXORA_KEY_ALIAS') ?: ''
+def releaseKeyPassword = System.getenv('NEXORA_KEY_PASSWORD') ?: ''
+def hasReleaseKeystore = !releaseKeystorePath.isEmpty() && file(releaseKeystorePath).exists() \
+        && !releaseKeystorePassword.isEmpty() && !releaseKeyAlias.isEmpty() && !releaseKeyPassword.isEmpty()
 
 android {
     namespace 'com.nexora.launcher'
@@ -15,8 +24,8 @@ android {
         // and OpenGL ES 3.0 fallback checks; primary test target is Android 10+ (API 29+).
         minSdk 21
         targetSdk 34
-        versionCode (project.findProperty('nexora.versionCode') ?: '100').toInteger()
-        versionName (project.findProperty('nexora.versionName') ?: '0.1.0-alpha').toString()
+        versionCode baseVersionCode
+        versionName baseVersionName
 
         // Microsoft Azure App Registration Client ID (Device Code OAuth 2.0 flow).
         // Inject via environment variable MICROSOFT_CLIENT_ID at build time; never commit secrets.
@@ -31,27 +40,75 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
-    // Native ABI splits. IMPORTANT:
-    // Native .so libraries (libpojavexec, liblwjgl, libgl4es, libopenal) and JRE bundles
-    // MUST be supplied under app/src/main/jniLibs/<abi>/ and assets/runtimes/<abi>/
-    // before claiming full runtime support for a given ABI.
-    splits {
-        abi {
-            enable true
-            reset()
-            include 'arm64-v8a', 'armeabi-v7a'
-            universalApk enableUniversal
+    // Separate per-architecture builds — NEVER bundle ARM64 and ARMv7 in a single APK.
+    // Produces 4 strictly isolated APKs:
+    //   1. NEXORA-ARM64-Debug.apk   (arm64-v8a, debuggable, verbose logs & crash diagnostics)
+    //   2. NEXORA-ARM64-Release.apk (arm64-v8a, R8 optimized, release keystore signed)
+    //   3. NEXORA-ARMv7-Debug.apk   (armeabi-v7a, debuggable, verbose logs & crash diagnostics)
+    //   4. NEXORA-ARMv7-Release.apk (armeabi-v7a, R8 optimized, release keystore signed)
+    flavorDimensions 'arch'
+    productFlavors {
+        arm64 {
+            dimension 'arch'
+            versionCode baseVersionCode * 10 + 2
+            buildConfigField 'String', 'TARGET_ABI', '"arm64-v8a"'
+            buildConfigField 'String', 'TARGET_ARCH_LABEL', '"ARM64 (64-bit)"'
+            buildConfigField 'int', 'MAX_RAM_MB', '8192'
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+            packaging {
+                jniLibs {
+                    excludes += [
+                            'lib/armeabi-v7a/**',
+                            'lib/armeabi/**',
+                            'lib/x86/**',
+                            'lib/x86_64/**'
+                    ]
+                }
+            }
+        }
+        armv7 {
+            dimension 'arch'
+            versionCode baseVersionCode * 10 + 1
+            buildConfigField 'String', 'TARGET_ABI', '"armeabi-v7a"'
+            buildConfigField 'String', 'TARGET_ARCH_LABEL', '"ARMv7 (32-bit)"'
+            buildConfigField 'int', 'MAX_RAM_MB', '2048'
+            ndk {
+                abiFilters 'armeabi-v7a'
+            }
+            packaging {
+                jniLibs {
+                    excludes += [
+                            'lib/arm64-v8a/**',
+                            'lib/x86/**',
+                            'lib/x86_64/**'
+                    ]
+                }
+            }
+        }
+    }
+
+    sourceSets {
+        arm64 {
+            jniLibs.srcDirs = ['src/arm64/jniLibs']
+            assets.srcDirs = ['src/arm64/assets']
+        }
+        armv7 {
+            jniLibs.srcDirs = ['src/armv7/jniLibs']
+            assets.srcDirs = ['src/armv7/assets']
         }
     }
 
     signingConfigs {
         release {
-            def keystorePath = System.getenv('NEXORA_KEYSTORE_PATH')
-            if (keystorePath) {
-                storeFile file(keystorePath)
-                storePassword System.getenv('NEXORA_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('NEXORA_KEY_ALIAS')
-                keyPassword System.getenv('NEXORA_KEY_PASSWORD')
+            if (hasReleaseKeystore) {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                v1SigningEnabled true
+                v2SigningEnabled true
             }
         }
     }
@@ -60,15 +117,31 @@ android {
         debug {
             applicationIdSuffix '.debug'
             versionNameSuffix '-debug'
-            minifyEnabled false
-        }
-        release {
+            debuggable true
             minifyEnabled false
             shrinkResources false
+            buildConfigField 'boolean', 'ENABLE_VERBOSE_LOGS', 'true'
+            buildConfigField 'boolean', 'ENABLE_CRASH_DETAILS', 'true'
+        }
+        release {
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            buildConfigField 'boolean', 'ENABLE_VERBOSE_LOGS', 'false'
+            buildConfigField 'boolean', 'ENABLE_CRASH_DETAILS', 'false'
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (System.getenv('NEXORA_KEYSTORE_PATH')) {
+            // NEVER fall back to debug keystore for Release builds.
+            if (hasReleaseKeystore) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            def archTag = variant.flavorName == 'arm64' ? 'ARM64' : 'ARMv7'
+            def typeTag = variant.buildType.name == 'release' ? 'Release' : 'Debug'
+            outputFileName = "NEXORA-${archTag}-${typeTag}.apk"
         }
     }
 
@@ -90,15 +163,26 @@ android {
     }
 
     if (enableNdk) {
-        defaultConfig {
-            ndk {
-                abiFilters 'arm64-v8a', 'armeabi-v7a'
-            }
-        }
         externalNativeBuild {
             cmake {
                 path file('src/main/cpp/CMakeLists.txt')
                 version '3.22.1'
+            }
+        }
+    }
+}
+
+// Strict release keystore gate: refuses to produce public Release APKs with debug/missing keystore
+// when -Pnexora.requireReleaseSigning=true (enabled by default in CI).
+tasks.configureEach { task ->
+    if (task.name in ['packageArm64Release', 'packageArmv7Release', 'assembleArm64Release', 'assembleArmv7Release']) {
+        task.doFirst {
+            if (requireReleaseSigning && !hasReleaseKeystore) {
+                throw new GradleException(
+                        'Release signing keystore is required! Configure NEXORA_KEYSTORE_PATH, ' +
+                        'NEXORA_KEYSTORE_PASSWORD, NEXORA_KEY_ALIAS, and NEXORA_KEY_PASSWORD. ' +
+                        'Refusing to build Release APK with debug or missing keystore.'
+                )
             }
         }
     }

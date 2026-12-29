@@ -120,5 +120,60 @@ export interface LaunchConfigModel {
   javaMajor: 8 | 17 | 21;
   customJvmArgs: string;
   audioEnabled: boolean;
-  targetAbi: 'arm64-v8a' | 'armeabi-v7a';
+}
+
+export type NavTabId =
+  | 'installer'
+  | 'home'
+  | 'versions'
+  | 'accounts'
+  | 'mods'
+  | 'resourcepacks'
+  | 'shaders'
+  | 'downloads'
+  | 'settings'
+  | 'files'
+  | 'about';
+
+export interface DownloadQueueItem {
+  id: string;
+  kind: 'version' | 'mod' | 'resourcepack' | 'shader' | 'loader';
+  title: string;
+  subtitle: string;
+  url?: string;
+  versionId?: string;
+  addedAt: string;
+  status: 'queued' | 'exported' | 'ready';
+}
+
+export interface OfflineProfile {
+  id: string;
+  username: string;
+  uuid: string;
+  mode: 'offline';
+  createdAt: string;
+}
+
+export type ComponentInstallState = 'waiting' | 'installing' | 'installed' | 'failed';
+
+export interface ComponentStatusItem {
+  id: string;
+  name: string;
+  description: string;
+  archiveName: string;
+  mandatory: boolean;
+  supportedOnAbi: boolean;
+  available: boolean;
+  sizeBytes: number;
+  sha256: string | null;
+  status: ComponentInstallState;
+  detail: string;
+}
+
+export interface ComponentStatusResponse {
+  abi: 'arm64-v8a' | 'armeabi-v7a';
+  assetsDir: string;
+  canInstall: boolean;
+  missingMandatory: string[];
+  components: ComponentStatusItem[];
 }

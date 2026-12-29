@@ -326,6 +326,145 @@ async function startServer() {
     }
   });
 
+  // 11. Real local component package inspection (flavor-isolated disk scan — zero mock installs)
+  app.get('/api/components/status', (req, res) => {
+    const rawAbi = typeof req.query.abi === 'string' ? req.query.abi : 'arm64-v8a';
+    const abi = rawAbi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+    const isArm64 = abi === 'arm64-v8a';
+    const flavor = isArm64 ? 'arm64' : 'armv7';
+    const flavorAssetsDir = path.join(ANDROID_DIR, 'app', 'src', flavor, 'assets', 'components');
+    const sharedAssetsDir = path.join(ANDROID_DIR, 'app', 'src', 'main', 'assets', 'components');
+
+    const resolveAsset = (filename: string): string | null => {
+      const f1 = path.join(flavorAssetsDir, filename);
+      if (fs.existsSync(f1) && fs.statSync(f1).isFile()) return f1;
+      const f2 = path.join(sharedAssetsDir, filename);
+      if (fs.existsSync(f2) && fs.statSync(f2).isFile()) return f2;
+      return null;
+    };
+
+    let manifestMap: Record<string, { sha256?: string; requiredFiles?: string[] }> = {};
+    const manifestPath = resolveAsset('components_manifest.json');
+    if (manifestPath) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+          components?: Record<string, { sha256?: string; requiredFiles?: string[] }>;
+        };
+        if (parsed && parsed.components && typeof parsed.components === 'object') {
+          manifestMap = parsed.components;
+        }
+      } catch {
+        manifestMap = {};
+      }
+    }
+
+    const specs = [
+      {
+        id: 'java_8',
+        name: 'Java Runtime 8',
+        description: 'Runtime Java 8 untuk Minecraft',
+        archiveName: `jre-8-${abi}.zip`,
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'java_17',
+        name: 'Java Runtime 17',
+        description: 'Runtime Java 17 untuk Minecraft',
+        archiveName: `jre-17-${abi}.zip`,
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'java_21',
+        name: 'Java Runtime 21',
+        description: 'Runtime Java 21 untuk Minecraft',
+        archiveName: `jre-21-${abi}.zip`,
+        mandatory: isArm64,
+        supportedOnAbi: isArm64,
+      },
+      {
+        id: 'java_25',
+        name: 'Java Runtime 25',
+        description: 'Runtime Java 25 untuk Minecraft',
+        archiveName: `jre-25-${abi}.zip`,
+        mandatory: false,
+        supportedOnAbi: isArm64,
+      },
+      {
+        id: 'caciocavallo',
+        name: 'CacioCavallo',
+        description: 'Backend GUI untuk Java',
+        archiveName: 'caciocavallo.zip',
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'lwjgl',
+        name: 'LWJGL',
+        description: 'Library grafis dan input',
+        archiveName: 'lwjgl.zip',
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'jna',
+        name: 'JNA',
+        description: 'Akses fungsi sistem Android',
+        archiveName: 'jna.zip',
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'native_libs',
+        name: 'Native Libraries (ARM64 & ARMv7)',
+        description: 'Library native untuk perangkat Anda',
+        archiveName: `native-libs-${abi}.zip`,
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+      {
+        id: 'launcher_components',
+        name: 'Launcher Components',
+        description: 'Komponen utama NEXORA Launcher',
+        archiveName: 'launcher-components.zip',
+        mandatory: true,
+        supportedOnAbi: true,
+      },
+    ];
+
+    const components = specs.map((spec) => {
+      const resolved = resolveAsset(spec.archiveName);
+      const sizeBytes = resolved ? fs.statSync(resolved).size : 0;
+      const available = Boolean(resolved) && sizeBytes > 0;
+      const manifestEntry = manifestMap[spec.archiveName];
+      return {
+        ...spec,
+        available,
+        sizeBytes,
+        sha256: manifestEntry?.sha256 ?? null,
+        status: 'waiting' as const,
+        detail: !spec.supportedOnAbi
+          ? `Tidak tersedia untuk ${abi}`
+          : available
+            ? `Paket lokal tersedia (${Math.max(1, Math.round(sizeBytes / 1024))} KB)`
+            : `${spec.mandatory ? 'File wajib belum tersedia' : 'Opsional belum tersedia'}: ${spec.archiveName}`,
+      };
+    });
+
+    const missingMandatory = components
+      .filter((c) => c.mandatory && c.supportedOnAbi && !c.available)
+      .map((c) => c.archiveName);
+
+    res.json({
+      abi,
+      assetsDir: `android-project/app/src/${flavor}/assets/components/`,
+      canInstall: missingMandatory.length === 0 && components.some((c) => c.supportedOnAbi && c.available),
+      missingMandatory,
+      components,
+    });
+  });
+
   // Mount Vite middleware in dev or static dist in prod
   if (!isProd) {
     const vite = await createViteServer({

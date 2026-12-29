@@ -47,8 +47,12 @@ public class GameEnvironmentBuilder {
         env.put("NEXORA_RAM_MB", String.valueOf(clampRamForAbi(config.allocatedRamMb, caps.primaryAbi)));
         env.put("NEXORA_RES_SCALE", String.valueOf(config.resolutionScale));
         if (profile != null) {
+            boolean isMicrosoftVerified = profile.entitlementVerified
+                    && profile.accessToken != null
+                    && !profile.accessToken.isEmpty();
             env.put("NEXORA_PLAYER_UUID", profile.uuid);
             env.put("NEXORA_PLAYER_NAME", profile.username);
+            env.put("NEXORA_AUTH_MODE", isMicrosoftVerified ? "microsoft" : "offline");
         }
 
         // OpenGL renderer variables

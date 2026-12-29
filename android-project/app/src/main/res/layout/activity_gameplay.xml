@@ -155,7 +155,7 @@
             android:layout_marginTop="8dp"
             android:backgroundTint="@color/nexora_accent"
             android:text="Save Layout"
-            android:textColor="#052E16"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
