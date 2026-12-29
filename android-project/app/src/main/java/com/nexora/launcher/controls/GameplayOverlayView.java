@@ -3,6 +3,7 @@ package com.nexora.launcher.controls;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -78,6 +79,7 @@ public class GameplayOverlayView extends FrameLayout {
 
         int w = getWidth();
         int h = getHeight();
+        float density = getResources().getDisplayMetrics().density;
 
         // 1. Virtual analog joystick
         if (layout.joystickEnabled) {
@@ -87,6 +89,7 @@ public class GameplayOverlayView extends FrameLayout {
             lp.leftMargin = Math.round(layout.joystickX * w);
             lp.topMargin = Math.round(layout.joystickY * h);
             joystick.setEditMode(editMode);
+            joystick.setAlpha(editMode ? 0.94f : layout.joystickOpacity);
             joystick.setVectorListener((nx, ny) -> {
                 if (inputController != null) inputController.setJoystickVector(nx, ny);
             });
@@ -110,16 +113,26 @@ public class GameplayOverlayView extends FrameLayout {
             addView(joystick, lp);
         }
 
-        // 2. Configurable touch buttons (Jump, Sneak, Sprint, Inventory, Attack, Use, Scroll, etc.)
+        // 2. Configurable touch buttons (respecting visibility, border radius, rotation, opacity)
         for (ControlLayoutManager.ControlButton btn : layout.buttons) {
+            if (!btn.visible && !editMode) continue;
             TextView tv = new TextView(getContext());
             tv.setText(btn.label);
             tv.setGravity(Gravity.CENTER);
             tv.setTextColor(Color.WHITE);
             tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            tv.setBackgroundResource(R.drawable.bg_control_btn);
-            tv.setAlpha(editMode ? 0.92f : btn.opacity);
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setColor(Color.argb(150, 18, 22, 41));
+            bg.setCornerRadius(btn.borderRadius * density);
+            bg.setStroke(Math.max(2, Math.round(1.5f * density)),
+                    btn.toggleable ? Color.argb(200, 168, 85, 247) : Color.argb(175, 148, 163, 184));
+            tv.setBackground(bg);
+
+            tv.setAlpha(editMode ? (btn.visible ? 0.92f : 0.35f) : btn.opacity);
+            tv.setRotation(btn.rotation);
 
             int bw = Math.round(btn.width * w);
             int bh = Math.round(btn.height * h);
@@ -135,7 +148,7 @@ public class GameplayOverlayView extends FrameLayout {
         cursorView = new ImageView(getContext());
         cursorView.setImageResource(R.drawable.ic_virtual_cursor);
         cursorView.setContentDescription("Virtual mouse cursor");
-        int cs = Math.round(24 * getResources().getDisplayMetrics().density);
+        int cs = Math.round(24 * density);
         LayoutParams clp = new LayoutParams(cs, cs);
         cursorView.setLayoutParams(clp);
         cursorView.setVisibility(inputController != null && inputController.isVirtualMouseVisible() ? VISIBLE : GONE);

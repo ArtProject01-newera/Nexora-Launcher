@@ -46,6 +46,7 @@ import com.nexora.launcher.MainActivity;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
 import com.nexora.launcher.content.ContentManager;
+import com.nexora.launcher.controls.ControlEditorActivity;
 import com.nexora.launcher.controls.ControlLayoutManager;
 import com.nexora.launcher.controls.GameplayActivity;
 import com.nexora.launcher.engine.EngineRegistry;
@@ -1181,10 +1182,10 @@ public class SettingsFragment extends Fragment {
         // 6. CONTROLS
         // ============================================================
         addActionRow(list, Category.CONTROLS, "Touch Controls",
-                "Open Touch Layout Editor",
-                "Drag, resize, and save virtual buttons into nexora_controls.json.",
-                controlLayout.buttons.size() + " buttons",
-                () -> startActivity(new Intent(requireContext(), GameplayActivity.class)));
+                "Edit Control",
+                "Open fullscreen Gamepad Editor to drag, resize, rotate, bind, import/export JSON, and save to nexora_controls.json.",
+                controlLayout.buttons.size() + " controls",
+                () -> startActivity(new Intent(requireContext(), ControlEditorActivity.class)));
 
         addSwitchRow(list, Category.CONTROLS, "Touch Controls",
                 "Enable Touch Controls",

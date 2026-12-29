@@ -90,4 +90,68 @@ public class ControlsSystemTest {
         assertEquals("LOOK:10.0:-8.0", sink.events.get(0));
         assertEquals("SCRL:1.5", sink.events.get(1));
     }
+
+    @Test
+    public void legacySchemaJsonLoadsWithSafeDefaultsAndRoundTripsExtendedFields() {
+        String legacyJson = "{\n"
+                + "  \"schemaVersion\": 2,\n"
+                + "  \"name\": \"Legacy Layout\",\n"
+                + "  \"joystickEnabled\": true,\n"
+                + "  \"joystickX\": 0.05,\n"
+                + "  \"joystickY\": 0.5,\n"
+                + "  \"joystickSize\": 0.22,\n"
+                + "  \"mouseSensitivity\": 1.2,\n"
+                + "  \"scrollSensitivity\": 1.0,\n"
+                + "  \"invertY\": false,\n"
+                + "  \"buttons\": [\n"
+                + "    {\"id\": \"btn_jump\", \"label\": \"JUMP\", \"binding\": \"KEY_SPACE\", \"x\": 0.8, \"y\": 0.7, \"width\": 0.12, \"height\": 0.16, \"opacity\": 0.8, \"toggleable\": false}\n"
+                + "  ]\n"
+                + "}";
+
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        ControlLayoutManager.ControlLayout parsed = gson.fromJson(legacyJson, ControlLayoutManager.ControlLayout.class);
+        ControlLayoutManager.normalizeLayout(parsed);
+
+        assertEquals(1, parsed.buttons.size());
+        ControlLayoutManager.ControlButton jump = parsed.buttons.get(0);
+        assertTrue("Legacy button missing visible field must default to true", jump.visible);
+        assertEquals(ControlLayoutManager.TYPE_JUMP, jump.type);
+        assertEquals(12f, jump.borderRadius, 0.01f);
+        assertEquals(0f, jump.rotation, 0.01f);
+
+        // Deep copy isolation check (edits do not mutate saved copy)
+        ControlLayoutManager.ControlLayout working = parsed.copy();
+        working.buttons.get(0).visible = false;
+        working.buttons.get(0).rotation = 45f;
+        working.buttons.get(0).borderRadius = 24f;
+        working.buttons.get(0).controllerBinding = "BUTTON_A";
+
+        assertTrue("Original layout must remain untouched until Save", parsed.buttons.get(0).visible);
+        assertEquals(0f, parsed.buttons.get(0).rotation, 0.01f);
+
+        String savedJson = gson.toJson(working);
+        ControlLayoutManager.ControlLayout reloaded = gson.fromJson(savedJson, ControlLayoutManager.ControlLayout.class);
+        ControlLayoutManager.normalizeLayout(reloaded);
+        assertFalse("visible=false must survive JSON save/reload", reloaded.buttons.get(0).visible);
+        assertEquals(45f, reloaded.buttons.get(0).rotation, 0.01f);
+        assertEquals(24f, reloaded.buttons.get(0).borderRadius, 0.01f);
+        assertEquals("BUTTON_A", reloaded.buttons.get(0).controllerBinding);
+    }
+
+    @Test
+    public void presetLayoutsAndNewGlfwBindingsAreValid() {
+        for (String preset : new String[]{"default", "pvp", "builder", "tablet"}) {
+            ControlLayoutManager.ControlLayout layout = ControlLayoutManager.createPresetLayout(preset);
+            ControlLayoutManager.normalizeLayout(layout);
+            assertTrue("Preset " + preset + " must contain controls", layout.buttons.size() >= 8);
+            for (ControlLayoutManager.ControlButton b : layout.buttons) {
+                assertTrue(b.x >= 0f && b.x <= 1f);
+                assertTrue(b.y >= 0f && b.y <= 1f);
+                assertTrue(b.width >= 0.04f && b.height >= 0.05f);
+            }
+        }
+        assertEquals(GlfwKeyCodes.KEY_R, GlfwKeyCodes.resolveKeyBinding("KEY_R"));
+        assertEquals(GlfwKeyCodes.KEY_1, GlfwKeyCodes.resolveKeyBinding("KEY_1"));
+        assertEquals("LMB", GlfwKeyCodes.shortDisplayLabel("MOUSE_LEFT"));
+    }
 }
