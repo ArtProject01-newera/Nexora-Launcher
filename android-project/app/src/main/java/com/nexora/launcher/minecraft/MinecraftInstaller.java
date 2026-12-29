@@ -231,15 +231,38 @@ public class MinecraftInstaller {
                     File target = new File(objectsRoot, relObj);
                     assertConfined(objectsRoot, target);
 
+                    final int doneSnapshot = done;
+                    final int totalStepsSnapshot = totalSteps;
+                    final long objSizeSnapshot = objSize;
+                    final String entryKeySnapshot = entry.getKey();
+                    final DetailedProgressListener listenerSnapshot = listener;
+
                     long now = System.currentTimeMillis();
                     boolean shouldEmit = summary.assetsVerified == 0 || (now - lastEmitMs[0]) >= 200L;
                     if (shouldEmit) {
                         lastEmitMs[0] = now;
-                        emitDetailed(listener, "Downloading", entry.getKey(), done, totalSteps, 0L, objSize, 0L, "Checking SHA-1");
+                        emitDetailed(listenerSnapshot, "Downloading", entryKeySnapshot, doneSnapshot, totalStepsSnapshot, 0L, objSizeSnapshot, 0L, "Checking SHA-1");
                     }
                     ResumableDownloader.Outcome outcome = downloader.downloadVerified(
-                            objUrl, target, hash, objSize, cancelFlag, null,
-                            shouldEmit ? name -> emitDetailed(listener, "Verifying", entry.getKey(), done, totalSteps, objSize, objSize, 0L, "Verifying SHA-1...") : null
+                            objUrl,
+                            target,
+                            hash,
+                            objSizeSnapshot,
+                            cancelFlag,
+                            null,
+                            shouldEmit
+                                    ? name -> emitDetailed(
+                                            listenerSnapshot,
+                                            "Verifying",
+                                            entryKeySnapshot,
+                                            doneSnapshot,
+                                            totalStepsSnapshot,
+                                            objSizeSnapshot,
+                                            objSizeSnapshot,
+                                            0L,
+                                            "Verifying SHA-1..."
+                                    )
+                                    : null
                     );
                     recordOutcome(summary, outcome);
                     summary.assetsVerified++;
