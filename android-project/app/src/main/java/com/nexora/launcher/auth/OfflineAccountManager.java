@@ -94,13 +94,13 @@ public class OfflineAccountManager {
      */
     public static MicrosoftAuthManager.MinecraftProfile toLaunchProfile(OfflineProfile offline) {
         if (offline == null) return null;
-        return new MicrosoftAuthManager.MinecraftProfile(
-                offline.uuid,
-                offline.username,
-                "",
-                false,
-                0L
-        );
+        MicrosoftAuthManager.MinecraftProfile profile = new MicrosoftAuthManager.MinecraftProfile();
+        profile.uuid = offline.uuid;
+        profile.username = offline.username;
+        profile.accessToken = "";
+        profile.entitlementVerified = false;
+        profile.expiresAtEpochMs = 0L;
+        return profile;
     }
 
     public synchronized List<OfflineProfile> listProfiles() {

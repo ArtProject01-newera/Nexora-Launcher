@@ -45,7 +45,9 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
@@ -66,28 +68,31 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          if [ -d "$SDK_ROOT/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          fi
           echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
 
-          if [ ! -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" ]; then
-            echo "ERROR: Missing Android SDK platform android-${ANDROID_COMPILE_SDK}."
-            exit 1
-          fi
-          if [ ! -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" ]; then
-            echo "ERROR: Missing Android Build Tools ${ANDROID_BUILD_TOOLS}."
-            exit 1
-          fi
+          test -d "$SDK_ROOT/platform-tools" || { echo "ERROR: Missing Android SDK platform-tools."; exit 1; }
+          test -x "$SDK_ROOT/platform-tools/adb" || { echo "ERROR: Missing executable adb in platform-tools."; exit 1; }
+          test -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" || { echo "ERROR: Missing Android SDK platform android-${ANDROID_COMPILE_SDK}."; exit 1; }
+          test -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "ERROR: Missing Android Build Tools ${ANDROID_BUILD_TOOLS}."; exit 1; }
 
-          if [ -x "./gradlew" ]; then
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
             GRADLE_CMD="./gradlew"
           else
             GRADLE_CMD="gradle"
           fi
           echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
 
+          echo "ANDROID_HOME=$SDK_ROOT"
           java -version
           "$GRADLE_CMD" --version
           "$SDK_ROOT/platform-tools/adb" version
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager --version
+          fi
 
       - name: Run native ELF ABI verification script
         run: |
@@ -144,7 +149,9 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
@@ -165,22 +172,31 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          if [ -d "$SDK_ROOT/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          fi
           echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
 
+          test -d "$SDK_ROOT/platform-tools" || { echo "ERROR: Missing Android SDK platform-tools."; exit 1; }
+          test -x "$SDK_ROOT/platform-tools/adb" || { echo "ERROR: Missing executable adb in platform-tools."; exit 1; }
           test -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" || { echo "ERROR: Missing platforms/android-${ANDROID_COMPILE_SDK}."; exit 1; }
           test -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "ERROR: Missing build-tools/${ANDROID_BUILD_TOOLS}."; exit 1; }
 
-          if [ -x "./gradlew" ]; then
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
             GRADLE_CMD="./gradlew"
           else
             GRADLE_CMD="gradle"
           fi
           echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
 
+          echo "ANDROID_HOME=$SDK_ROOT"
           java -version
           "$GRADLE_CMD" --version
           "$SDK_ROOT/platform-tools/adb" version
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager --version
+          fi
 
       - name: Build ARM64 & ARMv7 Debug APKs
         env:
@@ -279,7 +295,9 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
@@ -300,22 +318,31 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          if [ -d "$SDK_ROOT/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          fi
           echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
 
+          test -d "$SDK_ROOT/platform-tools" || { echo "ERROR: Missing Android SDK platform-tools."; exit 1; }
+          test -x "$SDK_ROOT/platform-tools/adb" || { echo "ERROR: Missing executable adb in platform-tools."; exit 1; }
           test -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" || { echo "ERROR: Missing platforms/android-${ANDROID_COMPILE_SDK}."; exit 1; }
           test -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "ERROR: Missing build-tools/${ANDROID_BUILD_TOOLS}."; exit 1; }
 
-          if [ -x "./gradlew" ]; then
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
             GRADLE_CMD="./gradlew"
           else
             GRADLE_CMD="gradle"
           fi
           echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
 
+          echo "ANDROID_HOME=$SDK_ROOT"
           java -version
           "$GRADLE_CMD" --version
           "$SDK_ROOT/platform-tools/adb" version
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager --version
+          fi
 
       - name: Decode Release Keystore
         env:

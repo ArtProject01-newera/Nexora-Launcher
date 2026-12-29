@@ -225,7 +225,7 @@ public class AccountFragment extends Fragment {
             LinearLayout.LayoutParams selParams = new LinearLayout.LayoutParams(
                     0, Math.round(34 * density), 1f
             );
-            selParams.marginEnd = Math.round(6 * density);
+            selParams.setMarginEnd(Math.round(6 * density));
             actions.addView(btnSelect, selParams);
 
             MaterialButton btnRename = makeCompactButton("Rename", false);
@@ -233,7 +233,7 @@ public class AccountFragment extends Fragment {
             LinearLayout.LayoutParams renParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(34 * density)
             );
-            renParams.marginEnd = Math.round(6 * density);
+            renParams.setMarginEnd(Math.round(6 * density));
             actions.addView(btnRename, renParams);
 
             MaterialButton btnDelete = makeCompactButton("Delete", false);
