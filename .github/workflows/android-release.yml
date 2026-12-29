@@ -104,7 +104,8 @@ jobs:
 
       - name: Run JUnit unit tests (ARM64 & ARMv7 flavors)
         id: unit-tests
-        run: "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+        run: |
+          "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
 
       - name: Check unit test report availability
         id: check-test-reports
