@@ -1,0 +1,126 @@
+plugins {
+    id 'com.android.application'
+}
+
+def enableUniversal = (project.findProperty('nexora.enableUniversalApk') ?: 'true').toBoolean()
+def enableNdk = (project.findProperty('nexora.enableNdk') ?: 'false').toBoolean()
+
+android {
+    namespace 'com.nexora.launcher'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.nexora.launcher'
+        // Minimum Android 5.0 (API 21). Note: API 21-23 devices require legacy SSL/TLS
+        // and OpenGL ES 3.0 fallback checks; primary test target is Android 10+ (API 29+).
+        minSdk 21
+        targetSdk 34
+        versionCode (project.findProperty('nexora.versionCode') ?: '100').toInteger()
+        versionName (project.findProperty('nexora.versionName') ?: '0.1.0-alpha').toString()
+
+        // Microsoft Azure App Registration Client ID (Device Code OAuth 2.0 flow).
+        // Inject via environment variable MICROSOFT_CLIENT_ID at build time; never commit secrets.
+        def msClientId = (System.getenv('MICROSOFT_CLIENT_ID') ?: '').replace('\\', '\\\\').replace('"', '\\"')
+        buildConfigField 'String', 'MICROSOFT_CLIENT_ID', "\"${msClientId}\""
+        buildConfigField 'String', 'MOJANG_MANIFEST_URL', '"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"'
+        buildConfigField 'String', 'FABRIC_META_URL', '"https://meta.fabricmc.net/v2"'
+        buildConfigField 'String', 'QUILT_META_URL', '"https://meta.quiltmc.org/v3"'
+        buildConfigField 'String', 'FORGE_PROMO_URL', '"https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"'
+        buildConfigField 'String', 'MODRINTH_API_URL', '"https://api.modrinth.com/v2"'
+
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    // Native ABI splits. IMPORTANT:
+    // Native .so libraries (libpojavexec, liblwjgl, libgl4es, libopenal) and JRE bundles
+    // MUST be supplied under app/src/main/jniLibs/<abi>/ and assets/runtimes/<abi>/
+    // before claiming full runtime support for a given ABI.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk enableUniversal
+        }
+    }
+
+    signingConfigs {
+        release {
+            def keystorePath = System.getenv('NEXORA_KEYSTORE_PATH')
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv('NEXORA_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('NEXORA_KEY_ALIAS')
+                keyPassword System.getenv('NEXORA_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('NEXORA_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+        coreLibraryDesugaringEnabled true
+    }
+
+    buildFeatures {
+        viewBinding true
+        buildConfig true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+
+    if (enableNdk) {
+        defaultConfig {
+            ndk {
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
+        }
+        externalNativeBuild {
+            cmake {
+                path file('src/main/cpp/CMakeLists.txt')
+                version '3.22.1'
+            }
+        }
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'androidx.fragment:fragment:1.8.2'
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+
+    // Networking and JSON (official Maven Central artifacts, Apache-2.0 licensed)
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+
+    // Unit testing
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+}

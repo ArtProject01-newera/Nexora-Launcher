@@ -1,0 +1,212 @@
+package com.nexora.launcher.ui;
+
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+
+import com.google.android.material.button.MaterialButton;
+import com.nexora.launcher.MainActivity;
+import com.nexora.launcher.NexoraApplication;
+import com.nexora.launcher.R;
+import com.nexora.launcher.auth.MicrosoftAuthManager;
+import com.nexora.launcher.engine.MinecraftEngineProvider;
+import com.nexora.launcher.launch.LaunchConfig;
+import com.nexora.launcher.launch.LwjglBridge;
+import com.nexora.launcher.minecraft.VersionManifestService;
+import com.nexora.launcher.runtime.JavaRuntimeManager;
+
+import java.util.List;
+import java.util.Map;
+
+public class DashboardFragment extends Fragment {
+
+    private TextView txtAccountSummary;
+    private TextView txtSelectedVersion;
+    private TextView txtRuntimeSummary;
+    private TextView txtLaunchLog;
+    private MaterialButton btnRefresh;
+
+    private MicrosoftAuthManager authManager;
+    private VersionManifestService manifestService;
+    private JavaRuntimeManager runtimeManager;
+    private LwjglBridge lwjglBridge;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        return inflater.inflate(R.layout.fragment_dashboard, container, false);
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        authManager = new MicrosoftAuthManager(requireContext());
+        manifestService = new VersionManifestService();
+        runtimeManager = new JavaRuntimeManager(requireContext());
+        lwjglBridge = new LwjglBridge(requireContext(), runtimeManager);
+
+        txtAccountSummary = view.findViewById(R.id.txt_account_summary);
+        txtSelectedVersion = view.findViewById(R.id.txt_selected_version);
+        txtRuntimeSummary = view.findViewById(R.id.txt_runtime_summary);
+        txtLaunchLog = view.findViewById(R.id.txt_launch_log);
+        btnRefresh = view.findViewById(R.id.btn_refresh_manifest);
+        MaterialButton btnOpenAccount = view.findViewById(R.id.btn_open_account);
+        MaterialButton btnOpenMods = view.findViewById(R.id.btn_open_mods);
+        MaterialButton btnPlay = view.findViewById(R.id.btn_play);
+        MaterialButton btnEngineTest = view.findViewById(R.id.btn_engine_test);
+
+        btnOpenAccount.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).navigateToTab(R.id.nav_account);
+            }
+        });
+        btnOpenMods.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openModsScreen();
+            }
+        });
+        view.findViewById(R.id.btn_open_controls).setOnClickListener(v -> {
+            android.content.Intent intent = new android.content.Intent(
+                    requireContext(),
+                    com.nexora.launcher.controls.GameplayActivity.class
+            );
+            startActivity(intent);
+        });
+        btnRefresh.setOnClickListener(v -> refreshManifest());
+        btnPlay.setOnClickListener(v -> attemptLaunch());
+        btnEngineTest.setOnClickListener(v -> runEngineInitTest());
+
+        bindState();
+        if (NexoraSessionState.get().getCachedManifest() == null) {
+            refreshManifest();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (isAdded()) {
+            bindState();
+        }
+    }
+
+    private void bindState() {
+        MicrosoftAuthManager.MinecraftProfile profile = authManager.getCachedProfile();
+        if (profile != null) {
+            txtAccountSummary.setText(profile.username + " (" + profile.uuid + ")");
+        } else {
+            txtAccountSummary.setText(R.string.account_not_signed_in);
+        }
+
+        VersionManifestService.VersionManifest manifest = NexoraSessionState.get().getCachedManifest();
+        String chosen = NexoraSessionState.get().getSelectedVersionId();
+        if (chosen != null) {
+            int recJava = JavaRuntimeManager.recommendJavaMajor(chosen);
+            txtSelectedVersion.setText("Minecraft " + chosen + " · Requires Java " + recJava);
+        } else if (manifest != null) {
+            txtSelectedVersion.setText("Release " + manifest.latestRelease + " · Snapshot " + manifest.latestSnapshot);
+        }
+
+        String abi = runtimeManager.getPrimaryAbi();
+        List<Integer> runtimes = runtimeManager.getInstalledJavaMajors();
+        LaunchConfig cfg = LaunchConfig.loadOrDefault(requireContext(), chosen);
+        txtRuntimeSummary.setText(
+                "ABI: " + abi + " · Renderer: " + cfg.renderer.name()
+                        + " · RAM: " + cfg.allocatedRamMb + " MB\nInstalled JRE: "
+                        + (runtimes.isEmpty() ? "None yet" : runtimes.toString())
+        );
+    }
+
+    private void refreshManifest() {
+        btnRefresh.setEnabled(false);
+        NexoraApplication.getInstance().getIoExecutor().execute(() -> {
+            try {
+                VersionManifestService.VersionManifest manifest = manifestService.fetchManifest();
+                NexoraSessionState.get().setCachedManifest(manifest);
+                if (!isAdded()) return;
+                requireActivity().runOnUiThread(() -> {
+                    btnRefresh.setEnabled(true);
+                    bindState();
+                    appendLog("Fetched official Mojang manifest (" + manifest.versions.size() + " entries).");
+                });
+            } catch (Exception ex) {
+                if (!isAdded()) return;
+                requireActivity().runOnUiThread(() -> {
+                    btnRefresh.setEnabled(true);
+                    txtSelectedVersion.setText(R.string.manifest_fetch_failed);
+                    appendLog("Manifest error: " + ex.getMessage());
+                });
+            }
+        });
+    }
+
+    private void attemptLaunch() {
+        MicrosoftAuthManager.MinecraftProfile profile = authManager.getCachedProfile();
+        if (profile == null) {
+            appendLog("Launch blocked: sign in with an official Microsoft account owning Minecraft Java Edition.");
+            return;
+        }
+        if (!authManager.isSessionValid(profile)) {
+            appendLog("Launch blocked: session expired or entitlement unverified. Refresh your Microsoft account session.");
+            return;
+        }
+        String versionId = NexoraSessionState.get().getSelectedVersionId();
+        if (versionId == null) {
+            appendLog("Launch blocked: refresh the official Mojang version manifest first.");
+            return;
+        }
+        com.nexora.launcher.minecraft.InstalledVersionStore installedStore =
+                new com.nexora.launcher.minecraft.InstalledVersionStore(NexoraApplication.getInstance().getFileManager());
+        if (!installedStore.isInstalled(versionId)) {
+            appendLog("Launch blocked: Minecraft " + versionId + " is not installed yet. Install it in the Versions tab first.");
+            return;
+        }
+        LaunchConfig config = LaunchConfig.loadOrDefault(requireContext(), versionId);
+        LwjglBridge.PreflightResult check = lwjglBridge.validateBeforeLaunch(config);
+        if (!check.ready) {
+            appendLog("Launch blocked — " + check.reason);
+            return;
+        }
+        Map<String, String> env = lwjglBridge.prepareEnvironment(config, profile);
+        appendLog("Starting " + check.provider.getEngineName() + " for Minecraft " + versionId + "...");
+        check.provider.launch(requireContext(), config, profile, env, new MinecraftEngineProvider.LaunchCallback() {
+            @Override
+            public void onLog(String line) {
+                if (isAdded()) requireActivity().runOnUiThread(() -> appendLog(line));
+            }
+
+            @Override
+            public void onExited(int exitCode) {
+                if (isAdded()) requireActivity().runOnUiThread(() -> appendLog("Process exited with code " + exitCode));
+            }
+
+            @Override
+            public void onError(String message) {
+                if (isAdded()) requireActivity().runOnUiThread(() -> appendLog("Engine error: " + message));
+            }
+        });
+    }
+
+    private void runEngineInitTest() {
+        String versionId = NexoraSessionState.get().getSelectedVersionId();
+        LaunchConfig config = LaunchConfig.loadOrDefault(requireContext(), versionId);
+        appendLog("--- Running Stage 2 Engine Init Test ---");
+        com.nexora.launcher.engine.PojavCompatibleEngineProvider.InitCheckReport report =
+                lwjglBridge.runInitializationDiagnostics(config);
+        for (String line : report.lines) {
+            appendLog(line);
+        }
+        appendLog("Result: " + (report.allReady ? "ENGINE READY" : "NOT READY — see missing items above"));
+    }
+
+    private void appendLog(String line) {
+        String existing = txtLaunchLog.getText().toString();
+        txtLaunchLog.setText(existing.isEmpty() ? line : existing + "\n" + line);
+    }
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NexoraLauncher" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/nexora_bg_canvas</item>
+        <item name="android:statusBarColor">@color/nexora_bg_canvas</item>
+        <item name="android:navigationBarColor">@color/nexora_bg_surface</item>
+        <item name="colorPrimary">@color/nexora_accent</item>
+        <item name="colorOnPrimary">#052E16</item>
+        <item name="colorSurface">@color/nexora_bg_surface</item>
+        <item name="colorOnSurface">@color/nexora_text_primary</item>
+    </style>
+</resources>

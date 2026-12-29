@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/nexora_bg_canvas"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Launch &amp; Runtime Settings"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/txt_settings_abi"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/txt_ram_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Allocated RAM: 2048 MB"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/seek_ram_mb"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="8192"
+            android:progress="2048" />
+
+        <TextView
+            android:id="@+id/txt_res_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Resolution Scale: 85%"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/seek_resolution"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:progress="85" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="OpenGL Renderer"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <Spinner
+            android:id="@+id/spinner_renderer"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_log_surface"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Java Runtime Version"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <Spinner
+            android:id="@+id/spinner_java"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_log_surface"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Custom JVM Arguments"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/edit_jvm_args"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_log_surface"
+            android:fontFamily="monospace"
+            android:hint="-XX:+UseG1GC"
+            android:inputType="textNoSuggestions"
+            android:minHeight="48dp"
+            android:padding="12dp"
+            android:textColor="@color/nexora_text_primary"
+            android:textColorHint="@color/nexora_text_secondary"
+            android:textSize="12sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_audio"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="14dp"
+            android:checked="true"
+            android:text="Enable OpenAL Soft Audio (OpenSL ES)"
+            android:textColor="@color/nexora_text_primary" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_save_settings"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="18dp"
+            android:backgroundTint="@color/nexora_accent"
+            android:text="@string/action_save_settings"
+            android:textColor="#052E16"
+            android:textStyle="bold"
+            app:cornerRadius="10dp" />
+
+        <TextView
+            android:id="@+id/txt_settings_feedback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/nexora_accent"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+</ScrollView>

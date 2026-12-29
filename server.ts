@@ -1,0 +1,352 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import JSZip from 'jszip';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = __dirname;
+const ANDROID_DIR = path.join(ROOT_DIR, 'android-project');
+const WORKFLOW_FILE = path.join(ROOT_DIR, '.github', 'workflows', 'android-release.yml');
+
+const PORT = Number(process.env.PORT || 3000);
+const isProd = process.env.NODE_ENV === 'production';
+
+interface CacheEntry {
+  expiresAt: number;
+  data: unknown;
+}
+
+const cache = new Map<string, CacheEntry>();
+
+async function fetchJsonCached(url: string, ttlMs = 10 * 60 * 1000): Promise<unknown> {
+  const now = Date.now();
+  const hit = cache.get(url);
+  if (hit && hit.expiresAt > now) {
+    return hit.data;
+  }
+  const response = await fetch(url, {
+    headers: {
+      'User-Agent': 'NEXORA-Launcher-Studio/0.1 (com.nexora.launcher)',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) {
+    throw new Error(`Upstream returned HTTP ${response.status} for ${url}`);
+  }
+  const data = await response.json();
+  cache.set(url, { data, expiresAt: now + ttlMs });
+  return data;
+}
+
+function collectFilesRecursively(dir: string, base: string, out: string[] = []): string[] {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursively(full, base, out);
+    } else {
+      out.push(path.relative(base, full).replace(/\\/g, '/'));
+    }
+  }
+  return out;
+}
+
+function inferLanguage(relPath: string): string {
+  if (relPath.endsWith('.java')) return 'java';
+  if (relPath.endsWith('.xml')) return 'xml';
+  if (relPath.endsWith('.gradle')) return 'gradle';
+  if (relPath.endsWith('.yml') || relPath.endsWith('.yaml')) return 'yaml';
+  if (relPath.endsWith('.md')) return 'markdown';
+  if (relPath.endsWith('.c') || relPath.endsWith('.h')) return 'c';
+  if (relPath.endsWith('.sh')) return 'bash';
+  if (relPath.endsWith('.pro') || relPath.endsWith('.properties')) return 'properties';
+  return 'text';
+}
+
+function inferCategory(relPath: string): string {
+  if (relPath.includes('.github/workflows')) return 'CI / GitHub Actions';
+  if (relPath.includes('/cpp/') || relPath.includes('/scripts/')) return 'Native & Scripts';
+  if (relPath.endsWith('.java')) return 'Java Source';
+  if (relPath.includes('/res/')) return 'Android XML';
+  if (relPath.endsWith('.gradle') || relPath.endsWith('.properties') || relPath.endsWith('.pro')) {
+    return 'Gradle & Build';
+  }
+  if (relPath.endsWith('AndroidManifest.xml')) return 'Manifest';
+  return 'Audit & Docs';
+}
+
+function resolveProjectFile(requestedPath: string): { absPath: string; displayPath: string } | null {
+  const normalized = requestedPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (normalized.includes('..')) return null;
+
+  if (normalized === '.github/workflows/android-release.yml') {
+    return fs.existsSync(WORKFLOW_FILE)
+      ? { absPath: WORKFLOW_FILE, displayPath: '.github/workflows/android-release.yml' }
+      : null;
+  }
+
+  if (normalized.startsWith('android-project/')) {
+    const rel = normalized.slice('android-project/'.length);
+    const candidate = path.resolve(ANDROID_DIR, rel);
+    if (!candidate.startsWith(ANDROID_DIR + path.sep) && candidate !== ANDROID_DIR) {
+      return null;
+    }
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      return null;
+    }
+    return { absPath: candidate, displayPath: normalized };
+  }
+  return null;
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json());
+
+  // 1. Official Mojang Version Manifest
+  app.get('/api/minecraft/manifest', async (_req, res) => {
+    try {
+      const data = await fetchJsonCached(
+        'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
+        10 * 60 * 1000
+      );
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Failed to reach official Mojang version manifest.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 2. Official Mojang Single Version JSON (SSRF-allowlisted hosts only)
+  app.get('/api/minecraft/version', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    try {
+      const parsed = new URL(rawUrl);
+      const allowedHosts = new Set(['piston-meta.mojang.com', 'launchermeta.mojang.com']);
+      if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+        res.status(400).json({ error: 'Only official Mojang HTTPS metadata URLs are allowed.' });
+        return;
+      }
+      const data = (await fetchJsonCached(parsed.toString(), 60 * 60 * 1000)) as {
+        id?: string;
+        type?: string;
+        mainClass?: string;
+        releaseTime?: string;
+        javaVersion?: { component?: string; majorVersion?: number };
+        assetIndex?: { id?: string; totalSize?: number; size?: number; url?: string; sha1?: string };
+        downloads?: { client?: { sha1?: string; size?: number; url?: string } };
+        logging?: { client?: { argument?: string; file?: { id?: string; sha1?: string; size?: number; url?: string } } };
+        libraries?: Array<unknown>;
+      };
+      res.json({
+        id: data.id,
+        type: data.type,
+        mainClass: data.mainClass,
+        releaseTime: data.releaseTime,
+        javaVersion: data.javaVersion ?? { component: 'jre-legacy', majorVersion: 8 },
+        assetIndex: data.assetIndex ?? null,
+        client: data.downloads?.client ?? null,
+        loggingFile: data.logging?.client?.file ?? null,
+        libraryCount: Array.isArray(data.libraries) ? data.libraries.length : 0,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: 'Failed to fetch official version details.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 3. Official Fabric Loader Versions
+  app.get('/api/loaders/fabric/:mcVersion', async (req, res) => {
+    const mcVersion = req.params.mcVersion.replace(/[^a-zA-Z0-9._-]/g, '');
+    try {
+      const data = await fetchJsonCached(
+        `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`,
+        15 * 60 * 1000
+      );
+      res.json(Array.isArray(data) ? data.slice(0, 12) : []);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Fabric Meta API unavailable.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 4. Official Quilt Loader Versions
+  app.get('/api/loaders/quilt/:mcVersion', async (req, res) => {
+    const mcVersion = req.params.mcVersion.replace(/[^a-zA-Z0-9._-]/g, '');
+    try {
+      const data = await fetchJsonCached(
+        `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}`,
+        15 * 60 * 1000
+      );
+      res.json(Array.isArray(data) ? data.slice(0, 12) : []);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Quilt Meta API unavailable.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 5. Official Forge Promotions
+  app.get('/api/loaders/forge', async (_req, res) => {
+    try {
+      const data = await fetchJsonCached(
+        'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json',
+        30 * 60 * 1000
+      );
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Forge promotions metadata unavailable.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 6. Official Modrinth Search (mods, resourcepacks, shaders)
+  app.get('/api/modrinth/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '';
+    const projectType = typeof req.query.type === 'string' ? req.query.type : 'mod';
+    const mc = typeof req.query.mc === 'string' ? req.query.mc.replace(/[^a-zA-Z0-9._-]/g, '') : '';
+    const loader = typeof req.query.loader === 'string' ? req.query.loader.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const allowedTypes = new Set(['mod', 'resourcepack', 'shader']);
+    const safeType = allowedTypes.has(projectType) ? projectType : 'mod';
+
+    const facets: string[][] = [[`project_type:${safeType}`]];
+    if (mc) facets.push([`versions:${mc}`]);
+    if (safeType === 'mod' && loader && loader !== 'all') {
+      facets.push([`categories:${loader}`]);
+    }
+
+    const params = new URLSearchParams({
+      query: q,
+      limit: '18',
+      index: 'downloads',
+      facets: JSON.stringify(facets),
+    });
+
+    try {
+      const data = await fetchJsonCached(
+        `https://api.modrinth.com/v2/search?${params.toString()}`,
+        5 * 60 * 1000
+      );
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Modrinth API unavailable.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 7. Real Modrinth Project Versions / Download URLs
+  app.get('/api/modrinth/versions/:projectId', async (req, res) => {
+    const projectId = req.params.projectId.replace(/[^a-zA-Z0-9_-]/g, '');
+    try {
+      const data = await fetchJsonCached(
+        `https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}/version`,
+        10 * 60 * 1000
+      );
+      res.json(Array.isArray(data) ? data.slice(0, 8) : []);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Unable to load Modrinth project versions.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // 8. List real Android project source files
+  app.get('/api/project/files', (_req, res) => {
+    const androidRel = collectFilesRecursively(ANDROID_DIR, ROOT_DIR).sort();
+    const allPaths = [...androidRel];
+    if (fs.existsSync(WORKFLOW_FILE)) {
+      allPaths.push('.github/workflows/android-release.yml');
+    }
+    const files = allPaths.map((relPath) => {
+      const abs = path.join(ROOT_DIR, relPath);
+      const stat = fs.statSync(abs);
+      return {
+        path: relPath,
+        size: stat.size,
+        language: inferLanguage(relPath),
+        category: inferCategory(relPath),
+      };
+    });
+    res.json({ files });
+  });
+
+  // 9. Read single Android project source file
+  app.get('/api/project/file', (req, res) => {
+    const requested = typeof req.query.path === 'string' ? req.query.path : '';
+    const resolved = resolveProjectFile(requested);
+    if (!resolved) {
+      res.status(404).json({ error: 'File not found or path not permitted.' });
+      return;
+    }
+    const content = fs.readFileSync(resolved.absPath, 'utf8');
+    res.json({
+      path: resolved.displayPath,
+      language: inferLanguage(resolved.displayPath),
+      content,
+    });
+  });
+
+  // 10. Real ZIP export of complete Android Java/XML/Gradle + CI project
+  app.get('/api/project/export-zip', async (_req, res) => {
+    try {
+      const zip = new JSZip();
+      const androidRel = collectFilesRecursively(ANDROID_DIR, ROOT_DIR);
+      for (const relPath of androidRel) {
+        zip.file(relPath, fs.readFileSync(path.join(ROOT_DIR, relPath)));
+      }
+      if (fs.existsSync(WORKFLOW_FILE)) {
+        zip.file('.github/workflows/android-release.yml', fs.readFileSync(WORKFLOW_FILE));
+      }
+      const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="NEXORA-Launcher-Android-Source.zip"');
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: 'Failed to generate ZIP archive.',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Mount Vite middleware in dev or static dist in prod
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(ROOT_DIR, 'dist');
+    app.use(express.static(distDir));
+    app.use((_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`NEXORA Launcher Studio listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Server startup failed:', err);
+  process.exit(1);
+});

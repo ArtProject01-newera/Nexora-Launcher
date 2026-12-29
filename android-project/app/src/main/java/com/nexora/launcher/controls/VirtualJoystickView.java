@@ -1,0 +1,115 @@
+package com.nexora.launcher.controls;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.view.MotionEvent;
+import android.view.View;
+
+/**
+ * Custom native Android virtual analog thumbstick view.
+ * Emits normalized (nx, ny) vectors in [-1, 1] and supports drag-repositioning in Edit Mode.
+ */
+public class VirtualJoystickView extends View {
+
+    public interface VectorListener {
+        void onVectorChanged(float nx, float ny);
+    }
+
+    public interface DragListener {
+        void onDragged(float rawX, float rawY, int action);
+    }
+
+    private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private float knobOffsetX = 0f;
+    private float knobOffsetY = 0f;
+    private boolean editMode = false;
+    private VectorListener vectorListener;
+    private DragListener dragListener;
+
+    public VirtualJoystickView(Context context) {
+        super(context);
+        basePaint.setColor(Color.argb(110, 17, 23, 32));
+        basePaint.setStyle(Paint.Style.FILL);
+
+        ringPaint.setColor(Color.argb(180, 148, 163, 184));
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(3f);
+
+        knobPaint.setColor(Color.argb(215, 16, 185, 129));
+        knobPaint.setStyle(Paint.Style.FILL);
+    }
+
+    public void setEditMode(boolean editMode) {
+        this.editMode = editMode;
+        ringPaint.setColor(editMode
+                ? Color.argb(230, 16, 185, 129)
+                : Color.argb(180, 148, 163, 184));
+        invalidate();
+    }
+
+    public void setVectorListener(VectorListener listener) {
+        this.vectorListener = listener;
+    }
+
+    public void setDragListener(DragListener listener) {
+        this.dragListener = listener;
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float cx = getWidth() / 2f;
+        float cy = getHeight() / 2f;
+        float radius = Math.min(cx, cy) - 6f;
+        float knobRadius = radius * 0.36f;
+
+        canvas.drawCircle(cx, cy, radius, basePaint);
+        canvas.drawCircle(cx, cy, radius, ringPaint);
+        canvas.drawCircle(cx + knobOffsetX, cy + knobOffsetY, knobRadius, knobPaint);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (editMode) {
+            if (dragListener != null) {
+                dragListener.onDragged(event.getRawX(), event.getRawY(), event.getActionMasked());
+            }
+            return true;
+        }
+        float cx = getWidth() / 2f;
+        float cy = getHeight() / 2f;
+        float maxRadius = Math.max(1f, Math.min(cx, cy) * 0.65f);
+
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+            float dx = event.getX() - cx;
+            float dy = event.getY() - cy;
+            float dist = (float) Math.hypot(dx, dy);
+            if (dist > maxRadius) {
+                dx = (dx / dist) * maxRadius;
+                dy = (dy / dist) * maxRadius;
+            }
+            knobOffsetX = dx;
+            knobOffsetY = dy;
+            if (vectorListener != null) {
+                vectorListener.onVectorChanged(dx / maxRadius, dy / maxRadius);
+            }
+            invalidate();
+            return true;
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            knobOffsetX = 0f;
+            knobOffsetY = 0f;
+            if (vectorListener != null) {
+                vectorListener.onVectorChanged(0f, 0f);
+            }
+            invalidate();
+            return true;
+        }
+        return super.onTouchEvent(event);
+    }
+}

@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true">
+
+    <!-- Dedicated OpenGL/EGL rendering surface handed to LWJGL3 native engine -->
+    <SurfaceView
+        android:id="@+id/game_surface_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Editable touch controls, virtual joystick, free-look, scroll & virtual cursor -->
+    <com.nexora.launcher.controls.GameplayOverlayView
+        android:id="@+id/gameplay_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Hidden text input sink capturing real Android virtual keyboard characters -->
+    <EditText
+        android:id="@+id/virtual_keyboard_input"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:alpha="0"
+        android:imeOptions="actionSend|flagNoExtractUi"
+        android:inputType="text"
+        android:singleLine="true" />
+
+    <!-- Compact top utility bar -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="10dp"
+        android:background="@drawable/bg_log_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_toggle_keyboard"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="KB"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_toggle_mouse"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="MOUSE"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_edit_layout"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="EDIT"
+            android:textColor="@color/nexora_accent"
+            android:textSize="11sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_exit_gameplay"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="EXIT"
+            android:textColor="@color/nexora_warning"
+            android:textSize="11sp"
+            app:strokeColor="@color/nexora_border" />
+    </LinearLayout>
+
+    <!-- Sensitivity & Save panel shown only in Edit Mode -->
+    <LinearLayout
+        android:id="@+id/panel_edit_sensitivity"
+        android:layout_width="280dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_log_surface"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/txt_sens_mouse"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="Mouse sensitivity: 1.0x"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11sp" />
+
+        <SeekBar
+            android:id="@+id/seek_mouse_sens"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="30"
+            android:progress="10" />
+
+        <TextView
+            android:id="@+id/txt_sens_scroll"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="monospace"
+            android:text="Scroll sensitivity: 1.0x"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11sp" />
+
+        <SeekBar
+            android:id="@+id/seek_scroll_sens"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="30"
+            android:progress="10" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_save_layout"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/nexora_accent"
+            android:text="Save Layout"
+            android:textColor="#052E16"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Honest live input readout when native engine surface is not yet attached -->
+    <TextView
+        android:id="@+id/txt_input_telemetry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="52dp"
+        android:background="@drawable/bg_log_surface"
+        android:fontFamily="monospace"
+        android:padding="8dp"
+        android:text="Input sink ready — awaiting native LWJGL surface"
+        android:textColor="@color/nexora_text_secondary"
+        android:textSize="10sp" />
+
+</FrameLayout>

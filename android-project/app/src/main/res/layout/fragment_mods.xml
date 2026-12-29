@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/nexora_bg_canvas"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Loaders, Mods &amp; Packs"
+        android:textColor="@color/nexora_text_primary"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/txt_mods_mc_version"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="monospace"
+        android:textColor="@color/nexora_text_secondary"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_install_fabric"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Fabric"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_install_quilt"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Quilt"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_install_forge"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Forge"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txt_loader_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_log_surface"
+        android:fontFamily="monospace"
+        android:padding="10dp"
+        android:text="Tap Fabric, Quilt, or Forge to install the official loader profile."
+        android:textColor="@color/nexora_text_secondary"
+        android:textSize="11sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_cat_mods"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Mods"
+            android:textColor="@color/nexora_accent"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_cat_resources"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Resources"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_cat_shaders"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Shaders"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="12sp"
+            app:strokeColor="@color/nexora_border" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txt_content_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:text="No files installed in this folder yet."
+        android:textColor="@color/nexora_text_secondary"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recycler_content"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1" />
+
+</LinearLayout>
