@@ -1,0 +1,177 @@
+name: NEXORA Full Bundled APKs (ARM64 & ARMv7 Offline)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_java25:
+        description: 'Include optional Java Runtime 25 inside Full APKs'
+        required: false
+        default: 'false'
+        type: string
+      enable_ndk:
+        description: 'Compile optional CMake JNI bridge (requires NDK)'
+        required: false
+        default: 'false'
+        type: string
+  push:
+    tags:
+      - 'full-v*'
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_COMPILE_SDK: '34'
+  ANDROID_BUILD_TOOLS: '34.0.0'
+  GRADLE_VERSION: '8.7'
+  JAVA_VERSION: '17'
+
+jobs:
+  build-full-bundled-apks:
+    name: Bundle Components & Build NEXORA-ARM64-Full.apk / NEXORA-ARMv7-Full.apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 cmdline-tools;latest'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Cache verified upstream component downloads
+        uses: actions/cache@v4
+        with:
+          path: .nexora-component-cache
+          key: nexora-full-bundle-v1-${{ hashFiles('android-project/app/src/main/assets/components/arm64-v8a.json', 'android-project/app/src/main/assets/components/armeabi-v7a.json') }}
+
+      - name: Bundle verified per-ABI components into APK assets
+        run: |
+          EXTRA=""
+          if [ "${{ github.event.inputs.include_java25 || 'false' }}" = "true" ]; then
+            EXTRA="--include-java25"
+          fi
+          python3 android-project/scripts/bundle-full-apk-components.py --abi all $EXTRA
+
+      - name: Run native ABI audit & unit tests
+        working-directory: android-project
+        run: |
+          chmod +x scripts/verify-native-artifacts.sh scripts/verify-full-apk.sh
+          ./scripts/verify-native-artifacts.sh
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+          "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+
+      - name: Build Full Bundled Debug APKs (ARM64 & ARMv7)
+        working-directory: android-project
+        env:
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+        run: |
+          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
+          "$GRADLE_CMD" assembleArm64Debug assembleArmv7Debug \
+            -Pnexora.fullBundle=true \
+            -Pnexora.requireFullBundle=true \
+            -Pnexora.enableNdk="$ENABLE_NDK" \
+            --no-daemon
+          ./scripts/verify-full-apk.sh \
+            app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Full-Debug.apk \
+            app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Full-Debug.apk \
+            debug
+
+      - name: Upload Full Debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-full-debug-apks
+          path: |
+            android-project/app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Full-Debug.apk
+            android-project/app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Full-Debug.apk
+            android-project/dist-full-reports/*
+          if-no-files-found: error
+
+      - name: Check Release keystore availability
+        id: ks
+        env:
+          KS_B64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NEXORA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Release keystore secrets not set; skipping signed Release Full APK step."
+          fi
+
+      - name: Build, Sign & Verify Release Full APKs (NEXORA-ARM64-Full.apk & NEXORA-ARMv7-Full.apk)
+        if: steps.ks.outputs.available == 'true'
+        working-directory: android-project
+        env:
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+          NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
+          NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
+          NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
+          NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
+        run: |
+          echo "$NEXORA_KEYSTORE_BASE64" | base64 --decode > /tmp/nexora-release.jks
+          ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
+          NEXORA_KEYSTORE_PATH=/tmp/nexora-release.jks "$GRADLE_CMD" assembleArm64Release assembleArmv7Release \
+            -Pnexora.fullBundle=true \
+            -Pnexora.requireFullBundle=true \
+            -Pnexora.requireReleaseSigning=true \
+            -Pnexora.enableNdk="$ENABLE_NDK" \
+            --no-daemon
+          ./scripts/verify-full-apk.sh \
+            app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk \
+            app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk \
+            release
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f /tmp/nexora-release.jks
+
+      - name: Upload Release Full APKs
+        if: steps.ks.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-full-release-apks
+          path: |
+            android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk
+            android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk
+            android-project/dist-full-reports/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on full-v* tags
+        if: startsWith(github.ref, 'refs/tags/full-v') && steps.ks.outputs.available == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk
+            android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk
+            android-project/dist-full-reports/SHA256SUMS-FULL.txt
+            android-project/dist-full-reports/APK-CONTENTS-REPORT.txt
+          generate_release_notes: true

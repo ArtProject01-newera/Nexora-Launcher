@@ -4,6 +4,8 @@ plugins {
 
 def enableNdk = (project.findProperty('nexora.enableNdk') ?: 'false').toBoolean()
 def requireReleaseSigning = (project.findProperty('nexora.requireReleaseSigning') ?: 'false').toBoolean()
+def fullBundle = (project.findProperty('nexora.fullBundle') ?: 'false').toBoolean()
+def requireFullBundle = (project.findProperty('nexora.requireFullBundle') ?: 'false').toBoolean()
 def baseVersionCode = (project.findProperty('nexora.versionCode') ?: '100').toInteger()
 def baseVersionName = (project.findProperty('nexora.versionName') ?: '0.1.0-alpha').toString()
 
@@ -36,10 +38,19 @@ android {
         buildConfigField 'String', 'QUILT_META_URL', '"https://meta.quiltmc.org/v3"'
         buildConfigField 'String', 'FORGE_PROMO_URL', '"https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"'
         buildConfigField 'String', 'MODRINTH_API_URL', '"https://api.modrinth.com/v2"'
+        buildConfigField 'boolean', 'IS_FULL_BUNDLE', fullBundle ? 'true' : 'false'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         // Strip unused library translations (keep English and Indonesian) to shrink APK size.
         resourceConfigurations += ['en', 'id']
+    }
+
+    // Store already-compressed component archives uncompressed inside APK:
+    // - Prevents double-compression overhead & build timeouts
+    // - Enables AssetManager.openFd().getLength() for exact streaming progress
+    // - Reduces RAM pressure during extraction on 3 GB devices
+    androidResources {
+        noCompress += ['xz', 'gz', 'tgz', 'zip', 'aar', 'jar', 'so']
     }
 
     // Separate per-architecture builds plus an optional Universal ARM64+ARMv7 shell build.
@@ -171,7 +182,13 @@ android {
                 archTag = 'Universal'
             }
             def typeTag = variant.buildType.name == 'release' ? 'Release' : 'Debug'
-            outputFileName = "NEXORA-${archTag}-${typeTag}.apk"
+            if (fullBundle && (variant.flavorName == 'arm64' || variant.flavorName == 'armv7')) {
+                outputFileName = variant.buildType.name == 'release'
+                        ? "NEXORA-${archTag}-Full.apk"
+                        : "NEXORA-${archTag}-Full-Debug.apk"
+            } else {
+                outputFileName = "NEXORA-${archTag}-${typeTag}.apk"
+            }
         }
     }
 
@@ -222,6 +239,54 @@ tasks.configureEach { task ->
     }
 }
 
+// Strict full-bundle gate: refuses to produce NEXORA-*-Full.apk if mandatory per-ABI
+// archives or components_manifest.json are missing when -Pnexora.requireFullBundle=true.
+def registerFullBundleCheck = { String taskName, String flavorDirName, String expectedAbi ->
+    tasks.register(taskName) {
+        group = 'verification'
+        description = "Verify mandatory ${expectedAbi} offline bundle assets before packaging Full APK."
+        doLast {
+            if (!requireFullBundle) return
+            def compDir = file("src/${flavorDirName}/assets/components")
+            def manifestFile = new File(compDir, 'components_manifest.json')
+            if (!manifestFile.exists()) {
+                throw new GradleException(
+                        "Missing ${manifestFile}. Run python3 android-project/scripts/bundle-full-apk-components.py --abi ${expectedAbi} first."
+                )
+            }
+            def json = new groovy.json.JsonSlurper().parse(manifestFile)
+            if (json.targetAbi != expectedAbi) {
+                throw new GradleException("Manifest ABI mismatch in ${manifestFile}: ${json.targetAbi} != ${expectedAbi}")
+            }
+            def requiredIds = ['java_8', 'java_17', 'java_21', 'caciocavallo', 'lwjgl', 'jna', 'native_libs', 'launcher_components']
+            def foundIds = [] as Set
+            json.components.each { archName, meta ->
+                def archive = new File(compDir, archName.toString())
+                if (!archive.exists() || archive.length() <= 0) {
+                    throw new GradleException("Missing or empty bundled archive: ${archive}")
+                }
+                foundIds.add(meta.componentId.toString())
+            }
+            def missing = requiredIds.findAll { !foundIds.contains(it) }
+            if (!missing.isEmpty()) {
+                throw new GradleException("Incomplete ${expectedAbi} full bundle! Missing mandatory components: ${missing}")
+            }
+            logger.lifecycle("Verified ${expectedAbi} full bundle (${foundIds.size()} components present in ${compDir}).")
+        }
+    }
+}
+registerFullBundleCheck('verifyArm64FullBundle', 'arm64', 'arm64-v8a')
+registerFullBundleCheck('verifyArmv7FullBundle', 'armv7', 'armeabi-v7a')
+
+tasks.configureEach { task ->
+    if (task.name in ['mergeArm64DebugAssets', 'mergeArm64ReleaseAssets', 'packageArm64Debug', 'packageArm64Release']) {
+        task.dependsOn 'verifyArm64FullBundle'
+    }
+    if (task.name in ['mergeArmv7DebugAssets', 'mergeArmv7ReleaseAssets', 'packageArmv7Debug', 'packageArmv7Release']) {
+        task.dependsOn 'verifyArmv7FullBundle'
+    }
+}
+
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
 
@@ -230,6 +295,7 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.fragment:fragment:1.8.2'
+    implementation 'androidx.work:work-runtime:2.9.1'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
 
     // Networking and JSON (official Maven Central artifacts, Apache-2.0 licensed)

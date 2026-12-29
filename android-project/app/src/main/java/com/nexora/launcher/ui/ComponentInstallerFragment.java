@@ -1,7 +1,10 @@
 package com.nexora.launcher.ui;
 
+import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,12 +17,16 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.DividerItemDecoration;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
 import com.nexora.launcher.MainActivity;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
 import com.nexora.launcher.runtime.ComponentDownloadManager;
+import com.nexora.launcher.runtime.ComponentInstallCoordinator;
 import com.nexora.launcher.runtime.ComponentInstallerManager;
 import com.nexora.launcher.runtime.SetupStateStore;
 
@@ -28,12 +35,12 @@ import java.util.List;
 /**
  * Native landscape NEXORA First-Time Component Setup, Repair Components, and Component Manager.
  *
- * Modes:
- * - MODE_SETUP: First launch onboarding (locks Home until all mandatory components are verified).
- * - MODE_REPAIR: Triggered on launch when a previously valid setup detects missing/corrupt files.
- * - MODE_MANAGE: Opened from the sidebar after setup is complete.
- *
- * Never fakes progress and never marks a component INSTALLED without real disk/SHA-256/ELF validation.
+ * Performance & lifecycle design:
+ * - Zero disk/manifest/ELF I/O on the Main Thread (initialization & evaluation run on ioExecutor).
+ * - Downloads & extractions run persistently via WorkManager (ComponentInstallCoordinator).
+ * - RecyclerView with ViewHolder reuse, stable IDs, and payload-based partial row updates.
+ * - Safe Main-Thread Handler dispatch with strict view-lifecycle teardown in onDestroyView().
+ * - Preserves existing design and never fakes progress or INSTALLED state.
  */
 public class ComponentInstallerFragment extends Fragment {
 
@@ -42,14 +49,26 @@ public class ComponentInstallerFragment extends Fragment {
     public static final String MODE_REPAIR = "repair";
     public static final String MODE_MANAGE = "manage";
 
-    private ComponentInstallerManager installerManager;
-    private SetupStateStore setupStateStore;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile ComponentInstallerManager installerManager;
+    private volatile SetupStateStore setupStateStore;
+    private ComponentInstallCoordinator coordinator;
+    private ComponentInstallerAdapter componentAdapter;
+
     private List<ComponentInstallerManager.ComponentState> currentStates;
     private ComponentInstallerManager.SetupEvaluation lastEvaluation;
+    private String detectedAbiLabel = "";
+    private String abiDisplayLabel = "";
+    private int manifestSchemaVersion = 1;
+    private String manifestUpdatedAt = "";
+    private String installRootPath = "";
+    private String localPkgPath = "";
     private String mode = MODE_MANAGE;
     private boolean isInstalling = false;
+    private boolean isScanning = false;
     private boolean isPersistingCompletion = false;
     private boolean reviewingDetailsAfterComplete = false;
+    private boolean lastNetworkOnline = false;
 
     private LinearLayout panelInstallerMain;
     private LinearLayout panelSetupCompleted;
@@ -70,11 +89,19 @@ public class ComponentInstallerFragment extends Fragment {
     private TextView txtBtnInstallSub;
     private MaterialButton btnRescan;
     private MaterialButton btnCancel;
-    private LinearLayout containerComponents;
+    private RecyclerView recyclerComponents;
     private TextView txtCompletedMeta;
     private LinearLayout containerCompletedSummary;
     private MaterialButton btnReviewComponents;
     private LinearLayout btnStartNexora;
+
+    private final ComponentInstallCoordinator.SnapshotListener snapshotListener =
+            new ComponentInstallCoordinator.SnapshotListener() {
+                @Override
+                public void onSnapshot(ComponentInstallCoordinator.InstallSnapshot snapshot) {
+                    applyInstallSnapshot(snapshot);
+                }
+            };
 
     public static ComponentInstallerFragment newInstance(String mode) {
         ComponentInstallerFragment f = new ComponentInstallerFragment();
@@ -97,8 +124,8 @@ public class ComponentInstallerFragment extends Fragment {
             mode = getArguments().getString(ARG_MODE, MODE_MANAGE);
         }
 
-        installerManager = new ComponentInstallerManager(requireContext());
-        setupStateStore = new SetupStateStore(requireContext());
+        final Context appContext = requireContext().getApplicationContext();
+        coordinator = ComponentInstallCoordinator.getInstance(appContext);
 
         panelInstallerMain = view.findViewById(R.id.panel_installer_main);
         panelSetupCompleted = view.findViewById(R.id.panel_setup_completed);
@@ -119,37 +146,114 @@ public class ComponentInstallerFragment extends Fragment {
         txtBtnInstallSub = view.findViewById(R.id.txt_btn_install_sub);
         btnRescan = view.findViewById(R.id.btn_rescan_components);
         btnCancel = view.findViewById(R.id.btn_cancel_install);
-        containerComponents = view.findViewById(R.id.container_components);
+        recyclerComponents = view.findViewById(R.id.recycler_components);
         txtCompletedMeta = view.findViewById(R.id.txt_completed_meta);
         containerCompletedSummary = view.findViewById(R.id.container_completed_summary);
         btnReviewComponents = view.findViewById(R.id.btn_review_components);
         btnStartNexora = view.findViewById(R.id.btn_start_nexora);
 
-        txtInfoArch.setText("Arsitektur: " + installerManager.getAbiDisplayLabel());
-        txtInfoManifest.setText("Manifest: v" + Math.max(1, installerManager.getManifestSchemaVersion())
-                + (installerManager.getManifestUpdatedAt().isEmpty() ? "" : " · " + installerManager.getManifestUpdatedAt()));
-        txtInfoPkgPath.setText("Install root: " + installerManager.getInstallRootDirectory().getAbsolutePath()
-                + "\nPaket lokal: " + installerManager.getLocalPackageDirectory().getAbsolutePath());
-
+        setupRecyclerView();
         applyHeaderForMode();
+        bindClickListeners(appContext);
 
+        // Attach listener to re-hydrate seamlessly if WorkManager is already running
+        coordinator.addListener(snapshotListener);
+
+        if (coordinator.isRunning()) {
+            isInstalling = true;
+            btnRescan.setEnabled(false);
+            btnCancel.setVisibility(View.VISIBLE);
+            btnCancel.setEnabled(true);
+            btnInstallAll.setEnabled(false);
+            if (componentAdapter != null) {
+                componentAdapter.setInstalling(true);
+            }
+            // Populate metadata strings asynchronously without clobbering active WorkManager progress
+            initMetadataAsync(appContext, false);
+        } else {
+            initMetadataAsync(appContext, true);
+        }
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (coordinator != null) {
+            coordinator.removeListener(snapshotListener);
+        }
+        mainHandler.removeCallbacksAndMessages(null);
+        if (recyclerComponents != null) {
+            recyclerComponents.setAdapter(null);
+        }
+        componentAdapter = null;
+        super.onDestroyView();
+    }
+
+    private void setupRecyclerView() {
+        Context ctx = requireContext();
+        LinearLayoutManager layoutManager = new LinearLayoutManager(ctx);
+        recyclerComponents.setLayoutManager(layoutManager);
+        recyclerComponents.setItemAnimator(null); // Prevent progress-tick flicker & layout thrashing
+        recyclerComponents.setHasFixedSize(false);
+
+        DividerItemDecoration divider = new DividerItemDecoration(ctx, DividerItemDecoration.VERTICAL);
+        GradientDrawable line = new GradientDrawable();
+        line.setShape(GradientDrawable.RECTANGLE);
+        line.setSize(0, dp(1));
+        line.setColor(ContextCompat.getColor(ctx, R.color.nexora_border));
+        divider.setDrawable(line);
+        recyclerComponents.addItemDecoration(divider);
+    }
+
+    private void ensureAdapter(String abi) {
+        if (componentAdapter != null) return;
+        if (recyclerComponents == null) return;
+        componentAdapter = new ComponentInstallerAdapter(abi, componentId -> startInstallation(componentId));
+        componentAdapter.setInstalling(isInstalling);
+        recyclerComponents.setAdapter(componentAdapter);
+    }
+
+    private void bindClickListeners(Context appContext) {
         btnRescan.setOnClickListener(v -> {
-            if (!isInstalling) {
+            if (!isInstalling && !isScanning) {
                 reviewingDetailsAfterComplete = false;
-                refreshStates();
+                refreshStatesAsync(appContext);
             }
         });
 
         btnCancel.setOnClickListener(v -> {
-            if (isInstalling) {
+            if (isInstalling && coordinator != null) {
                 btnCancel.setEnabled(false);
-                installerManager.cancelActiveOperation();
-                txtInstallStatusDesc.setText("Menjeda download (file sementara disimpan)...");
+                boolean wasActive = coordinator.isRunning();
+                coordinator.cancelInstall();
+                if (wasActive) {
+                    txtInstallStatusDesc.setText("Menjeda download (file sementara disimpan)...");
+                } else {
+                    isInstalling = false;
+                    btnCancel.setVisibility(View.GONE);
+                    btnRescan.setEnabled(!isScanning);
+                    if (componentAdapter != null) {
+                        componentAdapter.setInstalling(false);
+                    }
+                    txtInstallStatusDesc.setText("Instalasi dibatalkan sebelum dimulai.");
+                    if (currentStates != null) {
+                        render(
+                                currentStates,
+                                "",
+                                "idle",
+                                ComponentInstallerManager.computeDownloadPercent(currentStates),
+                                0,
+                                0,
+                                ComponentInstallerManager.computeOverallPercent(currentStates),
+                                "Instalasi dibatalkan sebelum dimulai.",
+                                lastNetworkOnline
+                        );
+                    }
+                }
             }
         });
 
         btnInstallAll.setOnClickListener(v -> {
-            if (isInstalling || currentStates == null) return;
+            if (isInstalling || isScanning || currentStates == null) return;
             if (ComponentInstallerManager.areAllMandatoryInstalled(currentStates)) {
                 if (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode)) {
                     showSetupCompletedScreen(currentStates);
@@ -169,9 +273,194 @@ public class ComponentInstallerFragment extends Fragment {
             panelInstallerMain.setVisibility(View.VISIBLE);
         });
 
-        btnStartNexora.setOnClickListener(v -> finalizeSetupAndStart());
+        btnStartNexora.setOnClickListener(v -> finalizeSetupAndStart(appContext));
+    }
 
-        refreshStates();
+    private void initMetadataAsync(Context appContext, boolean runFullScan) {
+        if (runFullScan) {
+            isScanning = true;
+            btnRescan.setEnabled(false);
+            btnInstallAll.setEnabled(false);
+            txtInstallStatusDesc.setText("Memeriksa komponen terpasang & manifest resmi...");
+        }
+
+        NexoraApplication.getInstance().getIoExecutor().execute(() -> {
+            try {
+                ComponentInstallerManager mgr = installerManager;
+                if (mgr == null) {
+                    mgr = new ComponentInstallerManager(appContext);
+                    installerManager = mgr;
+                }
+                SetupStateStore store = setupStateStore;
+                if (store == null) {
+                    store = new SetupStateStore(appContext);
+                    setupStateStore = store;
+                }
+
+                final String abi = mgr.getDetectedAbi();
+                final String abiDisp = mgr.getAbiDisplayLabel();
+                final int schemaVer = Math.max(1, mgr.getManifestSchemaVersion());
+                final String updatedAt = mgr.getManifestUpdatedAt();
+                final String rootPath = mgr.getInstallRootDirectory().getAbsolutePath();
+                final String pkgPath = mgr.getLocalPackageDirectory().getAbsolutePath();
+                final boolean online = mgr.isNetworkAvailable();
+
+                final ComponentInstallerManager.SetupEvaluation eval = runFullScan
+                        ? mgr.evaluateSetupState(store)
+                        : null;
+
+                mainHandler.post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    detectedAbiLabel = abi;
+                    abiDisplayLabel = abiDisp;
+                    manifestSchemaVersion = schemaVer;
+                    manifestUpdatedAt = updatedAt;
+                    installRootPath = rootPath;
+                    localPkgPath = pkgPath;
+                    lastNetworkOnline = online;
+
+                    txtInfoArch.setText("Arsitektur: " + abiDisplayLabel);
+                    txtInfoManifest.setText("Manifest: v" + manifestSchemaVersion
+                            + (manifestUpdatedAt.isEmpty() ? "" : " · " + manifestUpdatedAt));
+                    txtInfoPkgPath.setText("Install root: " + installRootPath
+                            + "\nPaket lokal: " + localPkgPath);
+
+                    ensureAdapter(detectedAbiLabel);
+
+                    if (runFullScan && eval != null) {
+                        isScanning = false;
+                        btnRescan.setEnabled(!isInstalling);
+                        if (!isInstalling) {
+                            applyEvaluation(eval, online);
+                        }
+                    }
+                });
+            } catch (final Throwable err) {
+                mainHandler.post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    isScanning = false;
+                    btnRescan.setEnabled(!isInstalling);
+                    txtInstallStatusDesc.setText("Gagal memeriksa komponen: "
+                            + (err.getMessage() != null ? err.getMessage() : "Kesalahan internal"));
+                });
+            }
+        });
+    }
+
+    private void refreshStatesAsync(Context appContext) {
+        if (isInstalling || isScanning) return;
+        initMetadataAsync(appContext, true);
+    }
+
+    private void applyEvaluation(ComponentInstallerManager.SetupEvaluation eval, boolean online) {
+        lastEvaluation = eval;
+        currentStates = eval.states;
+        lastNetworkOnline = online;
+
+        if (eval.setupStatus == ComponentInstallerManager.SetupStatus.NEEDS_REPAIR && !MODE_MANAGE.equals(mode)) {
+            mode = MODE_REPAIR;
+            applyHeaderForMode();
+            if (!eval.repairReasons.isEmpty()) {
+                txtRepairBannerMsg.setText("Perbaikan diperlukan (" + eval.repairReasons.size()
+                        + " komponen): " + eval.repairReasons.get(0));
+            }
+        }
+
+        int downloadPct = ComponentInstallerManager.computeDownloadPercent(currentStates);
+        int overall = ComponentInstallerManager.computeOverallPercent(currentStates);
+        boolean allMandatoryInstalled = eval.allMandatoryValid;
+        boolean actionable = ComponentInstallerManager.hasAnyActionableComponent(currentStates);
+        ComponentInstallerManager mgr = installerManager;
+        int blockedCount = 0;
+        if (mgr != null) {
+            blockedCount = mgr.getBlockedMandatoryComponents(currentStates).size();
+        }
+
+        boolean offlineBundledReady = ComponentInstallerManager.isFullBundleOfflineReady(currentStates);
+        boolean hasRemotePending = hasPendingRemote(currentStates);
+
+        String statusMsg;
+        if (allMandatoryInstalled) {
+            statusMsg = "Semua komponen wajib sudah terpasang & terverifikasi.";
+        } else if (offlineBundledReady && !hasRemotePending) {
+            statusMsg = "Semua komponen wajib tersedia di dalam APK. Tekan PASANG OFFLINE (tanpa internet).";
+        } else if (MODE_REPAIR.equals(mode) && actionable && online) {
+            statusMsg = "Tekan PERBAIKI SEKARANG untuk mengunduh ulang hanya komponen yang rusak/hilang.";
+        } else if (actionable && online && blockedCount > 0) {
+            statusMsg = "Siap mengunduh komponen resmi. " + blockedCount
+                    + " komponen wajib masih memerlukan arsip lokal.";
+        } else if (actionable && online) {
+            statusMsg = "Tekan DOWNLOAD & INSTALL untuk mengunduh & memasang komponen resmi.";
+        } else if (actionable) {
+            statusMsg = "Mode offline: arsip lokal siap dipasang.";
+        } else if (!online) {
+            statusMsg = "Tidak ada koneksi internet dan arsip lokal belum lengkap.";
+        } else if (blockedCount > 0) {
+            statusMsg = blockedCount + " komponen wajib belum memiliki sumber download resmi.";
+        } else {
+            statusMsg = "Siap.";
+        }
+
+        render(currentStates, "", "idle", downloadPct, 0, 0, overall, statusMsg, online);
+
+        if (allMandatoryInstalled
+                && (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode))
+                && !reviewingDetailsAfterComplete) {
+            showSetupCompletedScreen(currentStates);
+        } else {
+            panelSetupCompleted.setVisibility(View.GONE);
+            panelInstallerMain.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void applyInstallSnapshot(ComponentInstallCoordinator.InstallSnapshot snap) {
+        if (!isAdded() || getView() == null || snap == null) return;
+
+        isInstalling = snap.running;
+        if (!snap.states.isEmpty()) {
+            currentStates = snap.states;
+        }
+
+        ensureAdapter(detectedAbiLabel);
+        if (componentAdapter != null) {
+            componentAdapter.setInstalling(isInstalling);
+        }
+
+        btnRescan.setEnabled(!isInstalling && !isScanning);
+        btnCancel.setVisibility(isInstalling ? View.VISIBLE : View.GONE);
+        if (isInstalling) {
+            btnCancel.setEnabled(true);
+        }
+
+        List<ComponentInstallerManager.ComponentState> listToShow = currentStates != null
+                ? currentStates
+                : snap.states;
+
+        String statusMsg = snap.message;
+        if (isInstalling && snap.activeComponentName != null && !snap.activeComponentName.isEmpty()
+                && (statusMsg == null || !statusMsg.contains(snap.activeComponentName))) {
+            statusMsg = snap.activeComponentName + " · " + (statusMsg != null ? statusMsg : "");
+        }
+
+        render(
+                listToShow,
+                snap.activeComponentName,
+                snap.activeStage,
+                snap.downloadPercent,
+                snap.verifyPercent,
+                snap.extractPercent,
+                snap.overallPercent,
+                statusMsg,
+                lastNetworkOnline
+        );
+
+        if (snap.finished && !snap.running) {
+            boolean allMandatoryDone = ComponentInstallerManager.areAllMandatoryInstalled(listToShow);
+            if (allMandatoryDone && (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode))) {
+                reviewingDetailsAfterComplete = false;
+                showSetupCompletedScreen(listToShow);
+            }
+        }
     }
 
     private void applyHeaderForMode() {
@@ -196,60 +485,8 @@ public class ComponentInstallerFragment extends Fragment {
         }
     }
 
-    private void refreshStates() {
-        lastEvaluation = installerManager.evaluateSetupState(setupStateStore);
-        currentStates = lastEvaluation.states;
-
-        if (lastEvaluation.setupStatus == ComponentInstallerManager.SetupStatus.NEEDS_REPAIR && !MODE_MANAGE.equals(mode)) {
-            mode = MODE_REPAIR;
-            applyHeaderForMode();
-            if (!lastEvaluation.repairReasons.isEmpty()) {
-                txtRepairBannerMsg.setText("Perbaikan diperlukan (" + lastEvaluation.repairReasons.size()
-                        + " komponen): " + lastEvaluation.repairReasons.get(0));
-            }
-        }
-
-        int downloadPct = ComponentInstallerManager.computeDownloadPercent(currentStates);
-        int overall = ComponentInstallerManager.computeOverallPercent(currentStates);
-        boolean allMandatoryInstalled = lastEvaluation.allMandatoryValid;
-        boolean actionable = ComponentInstallerManager.hasAnyActionableComponent(currentStates);
-        boolean online = installerManager.isNetworkAvailable();
-        List<String> blocked = installerManager.getBlockedMandatoryComponents(currentStates);
-
-        String statusMsg;
-        if (allMandatoryInstalled) {
-            statusMsg = "Semua komponen wajib sudah terpasang & terverifikasi.";
-        } else if (MODE_REPAIR.equals(mode) && actionable && online) {
-            statusMsg = "Tekan PERBAIKI SEKARANG untuk mengunduh ulang hanya komponen yang rusak/hilang.";
-        } else if (actionable && online && !blocked.isEmpty()) {
-            statusMsg = "Siap mengunduh komponen resmi. " + blocked.size()
-                    + " komponen wajib masih memerlukan arsip lokal.";
-        } else if (actionable && online) {
-            statusMsg = "Tekan DOWNLOAD & INSTALL untuk mengunduh & memasang komponen resmi.";
-        } else if (actionable) {
-            statusMsg = "Mode offline: arsip lokal siap dipasang.";
-        } else if (!online) {
-            statusMsg = "Tidak ada koneksi internet dan arsip lokal belum lengkap.";
-        } else if (!blocked.isEmpty()) {
-            statusMsg = blocked.size() + " komponen wajib belum memiliki sumber download resmi.";
-        } else {
-            statusMsg = "Siap.";
-        }
-
-        render(currentStates, downloadPct, overall, statusMsg);
-
-        if (allMandatoryInstalled
-                && (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode))
-                && !reviewingDetailsAfterComplete) {
-            showSetupCompletedScreen(currentStates);
-        } else {
-            panelSetupCompleted.setVisibility(View.GONE);
-            panelInstallerMain.setVisibility(View.VISIBLE);
-        }
-    }
-
     private void showSetupCompletedScreen(List<ComponentInstallerManager.ComponentState> states) {
-        if (!isAdded()) return;
+        if (!isAdded() || getView() == null) return;
         if (!ComponentInstallerManager.areAllMandatoryInstalled(states)) {
             return;
         }
@@ -258,47 +495,45 @@ public class ComponentInstallerFragment extends Fragment {
 
         int installedCount = ComponentInstallerManager.countInstalled(states);
         txtCompletedMeta.setText(
-                installedCount + " komponen terverifikasi · ABI " + installerManager.getDetectedAbi()
-                        + " · Manifest v" + Math.max(1, installerManager.getManifestSchemaVersion())
+                installedCount + " komponen terverifikasi · ABI " + detectedAbiLabel
+                        + " · Manifest v" + manifestSchemaVersion
         );
 
-        LayoutInflater inflater = LayoutInflater.from(requireContext());
+        Context ctx = requireContext();
         containerCompletedSummary.removeAllViews();
         for (ComponentInstallerManager.ComponentState st : states) {
             if (!st.spec.supportedOnAbi || st.status != ComponentInstallerManager.Status.INSTALLED) {
                 continue;
             }
-            LinearLayout row = new LinearLayout(requireContext());
+            LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setPadding(8, 12, 8, 12);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
-            ImageView icon = new ImageView(requireContext());
+            ImageView icon = new ImageView(ctx);
             icon.setImageResource(R.drawable.ic_check_green);
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                    dp(18), dp(18)
-            );
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
             iconLp.setMarginEnd(dp(10));
             row.addView(icon, iconLp);
 
-            LinearLayout textCol = new LinearLayout(requireContext());
+            LinearLayout textCol = new LinearLayout(ctx);
             textCol.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
 
-            TextView title = new TextView(requireContext());
+            TextView title = new TextView(ctx);
             title.setText(st.spec.name + (st.spec.mandatory ? "" : " (Opsional)"));
-            title.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_text_primary));
+            title.setTextColor(ContextCompat.getColor(ctx, R.color.nexora_text_primary));
             title.setTextSize(12.5f);
             title.setTypeface(null, android.graphics.Typeface.BOLD);
 
             String shaShort = (st.expectedSha256 != null && st.expectedSha256.length() >= 12)
                     ? " · SHA-256 " + st.expectedSha256.substring(0, 12)
                     : "";
-            TextView meta = new TextView(requireContext());
+            TextView meta = new TextView(ctx);
             meta.setText((st.version.isEmpty() ? "verified" : st.version)
-                    + " · " + installerManager.getDetectedAbi()
+                    + " · " + detectedAbiLabel
                     + shaShort);
-            meta.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_text_secondary));
+            meta.setTextColor(ContextCompat.getColor(ctx, R.color.nexora_text_secondary));
             meta.setTextSize(10f);
             meta.setTypeface(android.graphics.Typeface.MONOSPACE);
 
@@ -306,9 +541,9 @@ public class ComponentInstallerFragment extends Fragment {
             textCol.addView(meta);
             row.addView(textCol, colLp);
 
-            TextView okTag = new TextView(requireContext());
+            TextView okTag = new TextView(ctx);
             okTag.setText("VERIFIED");
-            okTag.setTextColor(ContextCompat.getColor(requireContext(), R.color.nexora_ok));
+            okTag.setTextColor(ContextCompat.getColor(ctx, R.color.nexora_ok));
             okTag.setTextSize(10f);
             okTag.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
             row.addView(okTag);
@@ -317,115 +552,118 @@ public class ComponentInstallerFragment extends Fragment {
         }
     }
 
-    private void finalizeSetupAndStart() {
+    private void finalizeSetupAndStart(Context appContext) {
         if (isPersistingCompletion || currentStates == null) return;
         isPersistingCompletion = true;
         btnStartNexora.setEnabled(false);
         btnStartNexora.setAlpha(0.65f);
 
-        NexoraApplication.getInstance().getIoExecutor().execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    installerManager.persistCompletedSetup(setupStateStore, currentStates);
-                    if (!isAdded()) return;
-                    requireActivity().runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            isPersistingCompletion = false;
-                            if (getActivity() instanceof MainActivity) {
-                                ((MainActivity) getActivity()).completeSetupAndOpenHome();
-                            }
-                        }
-                    });
-                } catch (final Exception err) {
-                    if (!isAdded()) return;
-                    requireActivity().runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            isPersistingCompletion = false;
-                            btnStartNexora.setEnabled(true);
-                            btnStartNexora.setAlpha(1.0f);
-                            panelSetupCompleted.setVisibility(View.GONE);
-                            panelInstallerMain.setVisibility(View.VISIBLE);
-                            txtInstallStatusDesc.setText("Gagal menyimpan status setup: "
-                                    + (err.getMessage() != null ? err.getMessage() : "Validasi gagal"));
-                        }
-                    });
+        final List<ComponentInstallerManager.ComponentState> snapshotStates =
+                ComponentInstallerManager.snapshotStates(currentStates);
+
+        NexoraApplication.getInstance().getIoExecutor().execute(() -> {
+            try {
+                ComponentInstallerManager mgr = installerManager;
+                if (mgr == null) {
+                    mgr = new ComponentInstallerManager(appContext);
+                    installerManager = mgr;
                 }
+                SetupStateStore store = setupStateStore;
+                if (store == null) {
+                    store = new SetupStateStore(appContext);
+                    setupStateStore = store;
+                }
+                mgr.persistCompletedSetup(store, snapshotStates);
+                mainHandler.post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    isPersistingCompletion = false;
+                    if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).completeSetupAndOpenHome();
+                    }
+                });
+            } catch (final Throwable err) {
+                mainHandler.post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    isPersistingCompletion = false;
+                    btnStartNexora.setEnabled(true);
+                    btnStartNexora.setAlpha(1.0f);
+                    panelSetupCompleted.setVisibility(View.GONE);
+                    panelInstallerMain.setVisibility(View.VISIBLE);
+                    txtInstallStatusDesc.setText("Gagal menyimpan status setup: "
+                            + (err.getMessage() != null ? err.getMessage() : "Validasi gagal"));
+                });
             }
         });
     }
 
     private void startInstallation(@Nullable String onlyComponentId) {
-        if (isInstalling || currentStates == null) return;
+        if (coordinator == null || isInstalling || isScanning) return;
+        if (currentStates == null) return;
+
         isInstalling = true;
         btnRescan.setEnabled(false);
         btnCancel.setVisibility(View.VISIBLE);
         btnCancel.setEnabled(true);
         btnInstallAll.setEnabled(false);
         txtBtnInstallTitle.setText("MEMPROSES");
-        txtBtnInstallSub.setText("Mohon tunggu...");
+        txtBtnInstallSub.setText("Menjadwalkan...");
+        if (componentAdapter != null) {
+            componentAdapter.setInstalling(true);
+        }
 
-        NexoraApplication.getInstance().getIoExecutor().execute(() ->
-                installerManager.installPending(currentStates, onlyComponentId, new ComponentInstallerManager.InstallListener() {
-                    @Override
-                    public void onStateUpdated(List<ComponentInstallerManager.ComponentState> states, int downloadPercent, int overallPercent, String message) {
-                        if (!isAdded()) return;
-                        requireActivity().runOnUiThread(() -> render(states, downloadPercent, overallPercent, message));
-                    }
-
-                    @Override
-                    public void onFinished(List<ComponentInstallerManager.ComponentState> states, boolean allSucceeded, String message) {
-                        if (!isAdded()) return;
-                        requireActivity().runOnUiThread(() -> {
-                            isInstalling = false;
-                            btnRescan.setEnabled(true);
-                            btnCancel.setVisibility(View.GONE);
-                            currentStates = states;
-                            render(
-                                    states,
-                                    ComponentInstallerManager.computeDownloadPercent(states),
-                                    ComponentInstallerManager.computeOverallPercent(states),
-                                    message
-                            );
-                            if (ComponentInstallerManager.areAllMandatoryInstalled(states)
-                                    && (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode))) {
-                                reviewingDetailsAfterComplete = false;
-                                showSetupCompletedScreen(states);
-                            }
-                        });
-                    }
-                })
-        );
+        boolean enqueued = coordinator.startInstall(onlyComponentId);
+        if (!enqueued) {
+            txtInstallStatusDesc.setText("Instalasi sedang berlangsung...");
+        }
     }
 
-    private void render(List<ComponentInstallerManager.ComponentState> states, int downloadPercent, int overallPercent, String message) {
-        if (!isAdded()) return;
+    private void render(
+            List<ComponentInstallerManager.ComponentState> states,
+            String activeComponentName,
+            String activeStage,
+            int downloadPercent,
+            int verifyPercent,
+            int extractPercent,
+            int overallPercent,
+            String message,
+            boolean online
+    ) {
+        if (!isAdded() || getView() == null || states == null) return;
 
         int totalSupported = ComponentInstallerManager.countSupported(states);
         int installedCount = ComponentInstallerManager.countInstalled(states);
         long downloadBytes = ComponentInstallerManager.getTotalDownloadBytes(states);
 
-        txtInstallSummary.setText(
-                "Terpasang: " + installedCount + "/" + totalSupported
-                        + " · Ukuran unduh: " + ComponentDownloadManager.formatBytes(downloadBytes)
-                        + " · Unduh: " + downloadPercent + "%"
-                        + " · Instal: " + overallPercent + "%"
-        );
-        txtInstallStatusDesc.setText(message);
+        StringBuilder summary = new StringBuilder();
+        summary.append("Terpasang: ").append(installedCount).append('/').append(totalSupported);
+        if (isInstalling) {
+            if (activeComponentName != null && !activeComponentName.isEmpty()) {
+                summary.append(" · ").append(activeComponentName);
+            }
+            summary.append(" · Unduh: ").append(downloadPercent).append('%');
+            summary.append(" · Verif: ").append(verifyPercent).append('%');
+            summary.append(" · Ekstrak: ").append(extractPercent).append('%');
+            summary.append(" · Instal: ").append(overallPercent).append('%');
+        } else {
+            summary.append(" · Ukuran unduh: ").append(ComponentDownloadManager.formatBytes(downloadBytes));
+            summary.append(" · Unduh: ").append(downloadPercent).append('%');
+            summary.append(" · Instal: ").append(overallPercent).append('%');
+        }
+
+        txtInstallSummary.setText(summary.toString());
+        txtInstallStatusDesc.setText(message != null ? message : "");
         txtInstallPercent.setText(overallPercent + "%");
         progressInstaller.setProgress(overallPercent);
 
         boolean allMandatoryInstalled = ComponentInstallerManager.areAllMandatoryInstalled(states);
+        boolean offlineBundledReady = ComponentInstallerManager.isFullBundleOfflineReady(states);
         boolean actionable = ComponentInstallerManager.hasAnyActionableComponent(states);
-        boolean online = installerManager.isNetworkAvailable();
         boolean hasRemotePending = hasPendingRemote(states);
 
         if (isInstalling) {
             btnInstallAll.setEnabled(false);
             txtBtnInstallTitle.setText("MEMPROSES");
-            txtBtnInstallSub.setText("Unduh " + downloadPercent + "% · Instal " + overallPercent + "%");
+            txtBtnInstallSub.setText(formatStageLabel(activeStage) + " · " + overallPercent + "%");
         } else if (allMandatoryInstalled) {
             btnInstallAll.setEnabled(true);
             if (MODE_SETUP.equals(mode) || MODE_REPAIR.equals(mode)) {
@@ -435,6 +673,10 @@ public class ComponentInstallerFragment extends Fragment {
                 txtBtnInstallTitle.setText("BUKA HOME");
                 txtBtnInstallSub.setText("Semua komponen wajib siap");
             }
+        } else if (offlineBundledReady && !hasRemotePending) {
+            btnInstallAll.setEnabled(true);
+            txtBtnInstallTitle.setText("PASANG OFFLINE");
+            txtBtnInstallSub.setText("Dari paket APK · Tanpa internet");
         } else if (MODE_REPAIR.equals(mode) && actionable && hasRemotePending && online) {
             btnInstallAll.setEnabled(true);
             txtBtnInstallTitle.setText("PERBAIKI SEKARANG");
@@ -457,141 +699,19 @@ public class ComponentInstallerFragment extends Fragment {
             txtBtnInstallSub.setText("Menunggu arsip lokal");
         }
 
-        LayoutInflater inflater = LayoutInflater.from(requireContext());
-        containerComponents.removeAllViews();
-
-        for (ComponentInstallerManager.ComponentState st : states) {
-            View row = inflater.inflate(R.layout.item_installer_component, containerComponents, false);
-            ImageView iconView = row.findViewById(R.id.img_component_icon);
-            TextView titleView = row.findViewById(R.id.txt_component_title);
-            TextView descView = row.findViewById(R.id.txt_component_desc);
-            TextView metaView = row.findViewById(R.id.txt_component_meta);
-            TextView detailView = row.findViewById(R.id.txt_component_detail);
-            TextView statusView = row.findViewById(R.id.txt_component_status);
-            View dotView = row.findViewById(R.id.dot_component_status);
-            ProgressBar spinner = row.findViewById(R.id.spinner_component);
-            ProgressBar itemProgress = row.findViewById(R.id.progress_component_item);
-            MaterialButton btnRetry = row.findViewById(R.id.btn_component_retry);
-
-            iconView.setImageResource(resolveIconRes(st.spec.id));
-            String badgeTag = st.spec.supportedOnAbi && !st.spec.mandatory ? " (Opsional)" : "";
-            titleView.setText(st.spec.name + badgeTag);
-            descView.setText(st.spec.description);
-
-            String versionText = !st.version.isEmpty() ? st.version : "v-";
-            String sizeText = st.packageSizeBytes > 0
-                    ? ComponentDownloadManager.formatBytes(st.packageSizeBytes)
-                    : (st.status == ComponentInstallerManager.Status.INSTALLED ? "verified" : "-");
-            metaView.setText(versionText + " · " + installerManager.getDetectedAbi() + " · " + sizeText
-                    + (!st.archiveFormat.isEmpty() ? " · " + st.archiveFormat : ""));
-
-            if (st.repairNeeded && st.status != ComponentInstallerManager.Status.INSTALLED
-                    && st.repairReason != null && !st.repairReason.isEmpty()) {
-                detailView.setText("Perbaikan: " + st.repairReason);
-            } else {
-                detailView.setText(st.detail);
-            }
-
-            int rowPct = 0;
-            int dotColor;
-            int textColor;
-            String label;
-
-            switch (st.status) {
-                case INSTALLED:
-                    label = "INSTALLED";
-                    rowPct = 100;
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_ok);
-                    textColor = dotColor;
-                    spinner.setVisibility(View.GONE);
-                    dotView.setVisibility(View.VISIBLE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case DOWNLOADING:
-                    label = "DOWNLOADING " + st.downloadPercent + "%";
-                    rowPct = Math.max(0, Math.min(100, st.downloadPercent));
-                    if (st.packageSizeBytes > 0 && st.downloadedBytes > 0) {
-                        detailView.setText("DOWNLOADING " + st.downloadPercent + "% ("
-                                + ComponentDownloadManager.formatBytes(st.downloadedBytes)
-                                + " / " + ComponentDownloadManager.formatBytes(st.packageSizeBytes)
-                                + " · " + ComponentDownloadManager.formatSpeed(st.speedBytesPerSec) + ")");
-                    }
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_accent_bright);
-                    textColor = dotColor;
-                    spinner.setVisibility(View.VISIBLE);
-                    dotView.setVisibility(View.GONE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case VERIFYING:
-                    label = "VERIFYING";
-                    rowPct = 88;
-                    dotColor = 0xFF38BDF8;
-                    textColor = dotColor;
-                    spinner.setVisibility(View.VISIBLE);
-                    dotView.setVisibility(View.GONE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case INSTALLING:
-                    label = "INSTALLING " + st.progressPercent + "%";
-                    rowPct = Math.max(0, Math.min(100, st.progressPercent));
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_accent_bright);
-                    textColor = dotColor;
-                    spinner.setVisibility(View.VISIBLE);
-                    dotView.setVisibility(View.GONE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case FAILED:
-                    label = "ERROR";
-                    rowPct = Math.max(0, Math.min(100, st.downloadPercent));
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_danger);
-                    textColor = dotColor;
-                    spinner.setVisibility(View.GONE);
-                    dotView.setVisibility(View.VISIBLE);
-                    btnRetry.setVisibility(View.VISIBLE);
-                    btnRetry.setEnabled(!isInstalling && st.isPackageAvailable());
-                    final String retryId = st.spec.id;
-                    btnRetry.setOnClickListener(v -> startInstallation(retryId));
-                    break;
-                case READY_TO_DOWNLOAD:
-                    label = st.repairNeeded ? "REPAIR NEEDED" : "READY TO DOWNLOAD";
-                    rowPct = st.hasResumablePart ? Math.max(10, st.downloadPercent) : 0;
-                    dotColor = st.repairNeeded
-                            ? ContextCompat.getColor(requireContext(), R.color.nexora_warning)
-                            : 0xFF38BDF8;
-                    textColor = st.repairNeeded ? 0xFFFDE68A : 0xFFE0F2FE;
-                    spinner.setVisibility(View.GONE);
-                    dotView.setVisibility(View.VISIBLE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case WAITING:
-                    label = st.repairNeeded ? "REPAIR LOCAL" : "WAITING";
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_accent_bright);
-                    textColor = 0xFFE2E8F0;
-                    spinner.setVisibility(View.GONE);
-                    dotView.setVisibility(View.VISIBLE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-                case NOT_AVAILABLE:
-                default:
-                    label = "NOT AVAILABLE";
-                    dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_warning);
-                    textColor = 0xFFFDE68A;
-                    spinner.setVisibility(View.GONE);
-                    dotView.setVisibility(View.VISIBLE);
-                    btnRetry.setVisibility(View.GONE);
-                    break;
-            }
-
-            itemProgress.setProgress(rowPct);
-            statusView.setText(label);
-            statusView.setTextColor(textColor);
-            GradientDrawable dotBg = new GradientDrawable();
-            dotBg.setShape(GradientDrawable.OVAL);
-            dotBg.setColor(dotColor);
-            dotView.setBackground(dotBg);
-
-            containerComponents.addView(row);
+        ensureAdapter(detectedAbiLabel);
+        if (componentAdapter != null) {
+            componentAdapter.submitList(states);
         }
+    }
+
+    private static String formatStageLabel(String stage) {
+        if ("download".equals(stage)) return "Mengunduh";
+        if ("verify".equals(stage)) return "Verifikasi SHA-256";
+        if ("extract".equals(stage)) return "Mengekstrak";
+        if ("install".equals(stage)) return "Memasang";
+        if ("preparing".equals(stage)) return "Menyiapkan";
+        return "Memproses";
     }
 
     private boolean hasPendingRemote(List<ComponentInstallerManager.ComponentState> states) {
@@ -606,20 +726,5 @@ public class ComponentInstallerFragment extends Fragment {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private int resolveIconRes(String componentId) {
-        if ("java_8".equals(componentId)
-                || "java_17".equals(componentId)
-                || "java_21".equals(componentId)
-                || "java_25".equals(componentId)) {
-            return R.drawable.ic_comp_java;
-        }
-        if ("caciocavallo".equals(componentId)) return R.drawable.ic_comp_cacio;
-        if ("lwjgl".equals(componentId)) return R.drawable.ic_comp_lwjgl;
-        if ("jna".equals(componentId)) return R.drawable.ic_comp_jna;
-        if ("native_libs".equals(componentId)) return R.drawable.ic_comp_native;
-        if ("launcher_components".equals(componentId)) return R.drawable.ic_comp_launcher;
-        return R.drawable.ic_comp_cube;
     }
 }

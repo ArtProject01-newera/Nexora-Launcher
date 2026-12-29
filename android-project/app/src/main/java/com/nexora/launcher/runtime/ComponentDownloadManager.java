@@ -14,6 +14,8 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -38,6 +40,9 @@ public class ComponentDownloadManager {
     private static final long READ_TIMEOUT_SEC = 60L;
     private static final long WRITE_TIMEOUT_SEC = 60L;
     private static final int BUFFER_SIZE = 32768;
+    private static final long PROGRESS_THROTTLE_MS = 220L; // ~4-5 updates/sec max
+    private static final long MIN_FREE_SPACE_HEADROOM_BYTES = 24L * 1024L * 1024L;
+    private static final char[] HEX_CHARS = "0123456789abcdef".toCharArray();
 
     public enum DownloadOutcome {
         ALREADY_VERIFIED,
@@ -112,12 +117,18 @@ public class ComponentDownloadManager {
     }
 
     public static OkHttpClient createDefaultClient() {
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(2);
+        dispatcher.setMaxRequestsPerHost(1);
         return new OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(2, 2, TimeUnit.MINUTES))
                 .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
                 .addNetworkInterceptor(chain -> {
                     Request req = chain.request();
                     String url = req.url().toString();
@@ -287,7 +298,17 @@ public class ComponentDownloadManager {
             }
 
             if (code == 206 && attemptingResume) {
-                append = true;
+                if (isContentRangeMatching(response.header("Content-Range"), existingBytes)) {
+                    append = true;
+                } else {
+                    // Server returned unexpected Content-Range offset; restart cleanly to prevent corrupting .part
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                    if (!allow416Retry) {
+                        throw new IOException("Offset Content-Range tidak cocok untuk " + target.getName());
+                    }
+                    return executeSingleAttempt(req, cancelFlag, listener, false);
+                }
             } else if (code == 200) {
                 append = false;
                 existingBytes = 0L;
@@ -303,11 +324,18 @@ public class ComponentDownloadManager {
             long totalExpected = req.expectedSizeBytes > 0
                     ? req.expectedSizeBytes
                     : (contentLen > 0 ? existingBytes + contentLen : -1L);
+            long remainingNeeded = totalExpected > 0
+                    ? Math.max(0L, totalExpected - existingBytes)
+                    : Math.max(0L, contentLen);
+            ensureUsableSpace(parent, remainingNeeded + MIN_FREE_SPACE_HEADROOM_BYTES, target.getName());
 
             long written = existingBytes;
             long sessionBytes = 0L;
             long startNs = System.nanoTime();
             long lastNotifyMs = 0L;
+            int lastPct = totalExpected > 0
+                    ? (int) Math.min(100L, (written * 100L) / totalExpected)
+                    : -1;
 
             try (InputStream in = response.body().byteStream();
                  FileOutputStream out = new FileOutputStream(partFile, append)) {
@@ -324,13 +352,17 @@ public class ComponentDownloadManager {
 
                     if (listener != null) {
                         long nowMs = System.currentTimeMillis();
-                        if (nowMs - lastNotifyMs >= 120L || (totalExpected > 0 && written >= totalExpected)) {
+                        int pct = totalExpected > 0
+                                ? (int) Math.min(100L, (written * 100L) / totalExpected)
+                                : 0;
+                        boolean timeElapsed = (nowMs - lastNotifyMs) >= PROGRESS_THROTTLE_MS;
+                        boolean pctChanged = (pct != lastPct) && (nowMs - lastNotifyMs >= 160L);
+                        boolean finished = totalExpected > 0 && written >= totalExpected;
+                        if (timeElapsed || pctChanged || finished) {
                             lastNotifyMs = nowMs;
+                            lastPct = pct;
                             double elapsedSec = Math.max(0.001, (System.nanoTime() - startNs) / 1_000_000_000.0);
                             long speed = (long) (sessionBytes / elapsedSec);
-                            int pct = totalExpected > 0
-                                    ? (int) Math.min(100L, (written * 100L) / totalExpected)
-                                    : 0;
                             listener.onProgress(written, totalExpected, pct, speed);
                         }
                     }
@@ -398,22 +430,53 @@ public class ComponentDownloadManager {
         }
     }
 
+    private static boolean isContentRangeMatching(String contentRange, long expectedStart) {
+        if (contentRange == null || contentRange.isEmpty()) {
+            return expectedStart == 0L;
+        }
+        String trimmed = contentRange.trim();
+        if (!trimmed.toLowerCase(Locale.US).startsWith("bytes ")) {
+            return false;
+        }
+        String spec = trimmed.substring(6).trim();
+        int dash = spec.indexOf('-');
+        if (dash <= 0) return false;
+        try {
+            long start = Long.parseLong(spec.substring(0, dash).trim());
+            return start == expectedStart;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static void ensureUsableSpace(File dir, long requiredBytes, String label) throws IOException {
+        if (dir == null || requiredBytes <= 0L) return;
+        long usable = dir.getUsableSpace();
+        if (usable > 0L && usable < requiredBytes) {
+            throw new IOException("Penyimpanan tidak cukup untuk " + label
+                    + " (dibutuhkan " + formatBytes(requiredBytes)
+                    + ", tersedia " + formatBytes(usable) + ").");
+        }
+    }
+
     public static String computeSha256(File file) throws IOException {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             try (FileInputStream fis = new FileInputStream(file)) {
-                byte[] buf = new byte[16384];
+                byte[] buf = new byte[BUFFER_SIZE];
                 int n;
                 while ((n = fis.read(buf)) != -1) {
                     md.update(buf, 0, n);
                 }
             }
             byte[] digest = md.digest();
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            char[] out = new char[digest.length * 2];
+            for (int i = 0; i < digest.length; i++) {
+                int v = digest[i] & 0xFF;
+                out[i * 2] = HEX_CHARS[v >>> 4];
+                out[i * 2 + 1] = HEX_CHARS[v & 0x0F];
             }
-            return sb.toString();
+            return new String(out);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 tidak tersedia pada perangkat ini.", e);
         }

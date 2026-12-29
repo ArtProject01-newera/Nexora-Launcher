@@ -159,22 +159,15 @@
                 android:background="@drawable/bg_installer_panel"
                 android:orientation="vertical">
 
-                <ScrollView
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/recycler_components"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:fillViewport="true"
-                    android:scrollbars="vertical">
-
-                    <LinearLayout
-                        android:id="@+id/container_components"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:divider="@color/nexora_border"
-                        android:orientation="vertical"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:showDividers="middle" />
-                </ScrollView>
+                    android:clipToPadding="false"
+                    android:overScrollMode="ifContentScrolls"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
+                    android:scrollbars="vertical" />
             </LinearLayout>
 
             <!-- Right Column: Artwork + Info Panel -->
