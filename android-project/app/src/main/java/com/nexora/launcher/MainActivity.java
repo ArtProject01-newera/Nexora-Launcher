@@ -1,16 +1,17 @@
 package com.nexora.launcher;
 
 import android.os.Bundle;
+import android.view.View;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
-import android.view.View;
-
 import com.nexora.launcher.content.ContentManager;
 import com.nexora.launcher.launch.LaunchConfig;
+import com.nexora.launcher.runtime.ComponentInstallerManager;
+import com.nexora.launcher.runtime.SetupStateStore;
 import com.nexora.launcher.ui.AboutFragment;
 import com.nexora.launcher.ui.AccountFragment;
 import com.nexora.launcher.ui.ComponentInstallerFragment;
@@ -26,18 +27,29 @@ import java.util.Map;
 
 /**
  * Native Android landscape entry Activity hosting vertical sidebar navigation across:
- * Home, Versions, Accounts, Mods, Resource Packs, Shaders, Downloads, Settings, Files, and About.
+ * Home, Installer, Versions, Accounts, Mods, Resource Packs, Shaders, Downloads, Settings, Files, and About.
+ *
+ * On startup, ALWAYS validates actual component files, receipts, and ELF ABI headers on disk:
+ * - COMPLETED_VALID: unlocks sidebar and opens Home immediately.
+ * - NEEDS_SETUP: locks main navigation and routes straight to First-Time Component Setup.
+ * - NEEDS_REPAIR: locks main navigation and routes straight to Repair Components (preserving valid items).
  */
 public class MainActivity extends AppCompatActivity {
 
+    private static final String STATE_ACTIVE_SIDEBAR = "active_sidebar_id";
+    private static final String STATE_SETUP_GATE_LOCKED = "setup_gate_locked";
+
     private final Map<Integer, TextView> sidebarItems = new LinkedHashMap<>();
     private int activeSidebarId = R.id.side_home;
+    private boolean setupGateLocked = false;
+    private SetupStateStore setupStateStore;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         applyAppearanceSettings();
+        setupStateStore = new SetupStateStore(this);
 
         TextView txtVersion = findViewById(R.id.txt_sidebar_version);
         if (txtVersion != null) {
@@ -45,16 +57,21 @@ public class MainActivity extends AppCompatActivity {
         }
 
         registerSidebarItem(R.id.side_installer, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_installer, new ComponentInstallerFragment()); }
+            @Override public void run() {
+                String mode = setupGateLocked
+                        ? ComponentInstallerFragment.MODE_SETUP
+                        : ComponentInstallerFragment.MODE_MANAGE;
+                switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
+            }
         });
         registerSidebarItem(R.id.side_home, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_home, new DashboardFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_home, new DashboardFragment()); }
         });
         registerSidebarItem(R.id.side_versions, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_versions, new VersionsFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_versions, new VersionsFragment()); }
         });
         registerSidebarItem(R.id.side_accounts, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_accounts, new AccountFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_accounts, new AccountFragment()); }
         });
         registerSidebarItem(R.id.side_mods, new Runnable() {
             @Override public void run() { openContentCategory(ContentManager.Category.MOD); }
@@ -66,34 +83,127 @@ public class MainActivity extends AppCompatActivity {
             @Override public void run() { openContentCategory(ContentManager.Category.SHADER_PACK); }
         });
         registerSidebarItem(R.id.side_downloads, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_downloads, new DownloadsFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_downloads, new DownloadsFragment()); }
         });
         registerSidebarItem(R.id.side_settings, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_settings, new SettingsFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_settings, new SettingsFragment()); }
         });
         registerSidebarItem(R.id.side_files, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_files, new FilesFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_files, new FilesFragment()); }
         });
         registerSidebarItem(R.id.side_about, new Runnable() {
-            @Override public void run() { switchTo(R.id.side_about, new AboutFragment()); }
+            @Override public void run() { switchToGuarded(R.id.side_about, new AboutFragment()); }
         });
 
-        findViewById(R.id.sidebar_version_card).setOnClickListener(v ->
-                switchTo(R.id.side_about, new AboutFragment())
-        );
+        View versionCard = findViewById(R.id.sidebar_version_card);
+        if (versionCard != null) {
+            versionCard.setOnClickListener(v -> {
+                if (!setupGateLocked) {
+                    switchTo(R.id.side_about, new AboutFragment());
+                }
+            });
+        }
 
         if (savedInstanceState == null) {
-            switchTo(R.id.side_home, new DashboardFragment());
+            evaluateStartupGate();
         } else {
-            activeSidebarId = savedInstanceState.getInt("active_sidebar_id", R.id.side_home);
+            activeSidebarId = savedInstanceState.getInt(STATE_ACTIVE_SIDEBAR, R.id.side_installer);
+            setupGateLocked = savedInstanceState.getBoolean(STATE_SETUP_GATE_LOCKED, false);
+            applySetupGateUi();
             updateSidebarStyles();
+        }
+    }
+
+    private void evaluateStartupGate() {
+        // Lock navigation briefly until real disk validation finishes
+        setupGateLocked = true;
+        applySetupGateUi();
+
+        NexoraApplication.getInstance().getIoExecutor().execute(new Runnable() {
+            @Override
+            public void run() {
+                final ComponentInstallerManager manager = new ComponentInstallerManager(MainActivity.this);
+                final ComponentInstallerManager.SetupEvaluation eval = manager.evaluateSetupState(setupStateStore);
+
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (eval.setupStatus == ComponentInstallerManager.SetupStatus.COMPLETED_VALID) {
+                            setupGateLocked = false;
+                            applySetupGateUi();
+                            switchTo(R.id.side_home, new DashboardFragment());
+                        } else if (eval.setupStatus == ComponentInstallerManager.SetupStatus.NEEDS_REPAIR) {
+                            setupGateLocked = true;
+                            applySetupGateUi();
+                            switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(ComponentInstallerFragment.MODE_REPAIR));
+                        } else {
+                            setupGateLocked = true;
+                            applySetupGateUi();
+                            switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(ComponentInstallerFragment.MODE_SETUP));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * Unlocks the full launcher UI ONLY when all mandatory components are verified valid on disk
+     * and the permanent setup receipt has been written.
+     */
+    public void completeSetupAndOpenHome() {
+        NexoraApplication.getInstance().getIoExecutor().execute(new Runnable() {
+            @Override
+            public void run() {
+                final ComponentInstallerManager manager = new ComponentInstallerManager(MainActivity.this);
+                final ComponentInstallerManager.SetupEvaluation eval = manager.evaluateSetupState(setupStateStore);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (eval.allMandatoryValid && eval.setupStatus == ComponentInstallerManager.SetupStatus.COMPLETED_VALID) {
+                            setupGateLocked = false;
+                            applySetupGateUi();
+                            switchTo(R.id.side_home, new DashboardFragment());
+                        } else {
+                            setupGateLocked = true;
+                            applySetupGateUi();
+                            String mode = eval.setupStatus == ComponentInstallerManager.SetupStatus.NEEDS_REPAIR
+                                    ? ComponentInstallerFragment.MODE_REPAIR
+                                    : ComponentInstallerFragment.MODE_SETUP;
+                            switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    public boolean isSetupGateLocked() {
+        return setupGateLocked;
+    }
+
+    private void applySetupGateUi() {
+        for (Map.Entry<Integer, TextView> entry : sidebarItems.entrySet()) {
+            boolean isInstaller = entry.getKey() == R.id.side_installer;
+            TextView tv = entry.getValue();
+            boolean enabled = !setupGateLocked || isInstaller;
+            tv.setEnabled(enabled);
+            tv.setAlpha(enabled ? 1.0f : 0.36f);
+        }
+        View versionCard = findViewById(R.id.sidebar_version_card);
+        if (versionCard != null) {
+            versionCard.setEnabled(!setupGateLocked);
+            versionCard.setAlpha(setupGateLocked ? 0.45f : 1.0f);
         }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putInt("active_sidebar_id", activeSidebarId);
+        outState.putInt(STATE_ACTIVE_SIDEBAR, activeSidebarId);
+        outState.putBoolean(STATE_SETUP_GATE_LOCKED, setupGateLocked);
     }
 
     private void registerSidebarItem(int viewId, Runnable action) {
@@ -119,6 +229,13 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void switchToGuarded(int sidebarId, Fragment fragment) {
+        if (setupGateLocked) {
+            return;
+        }
+        switchTo(sidebarId, fragment);
+    }
+
     private void switchTo(int sidebarId, Fragment fragment) {
         activeSidebarId = sidebarId;
         updateSidebarStyles();
@@ -127,7 +244,7 @@ public class MainActivity extends AppCompatActivity {
         if (cfg.uiAnimationsEnabled) {
             tx.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out);
         }
-        tx.replace(R.id.fragment_container, fragment).commit();
+        tx.replace(R.id.fragment_container, fragment).commitAllowingStateLoss();
     }
 
     private void updateSidebarStyles() {
@@ -143,6 +260,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** Preserves compatibility with existing DashboardFragment navigation calls. */
     public void navigateToTab(int menuItemId) {
+        if (setupGateLocked) return;
         if (menuItemId == R.id.nav_dashboard) switchTo(R.id.side_home, new DashboardFragment());
         else if (menuItemId == R.id.nav_versions) switchTo(R.id.side_versions, new VersionsFragment());
         else if (menuItemId == R.id.nav_account) switchTo(R.id.side_accounts, new AccountFragment());
@@ -155,6 +273,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void openContentCategory(ContentManager.Category category) {
+        if (setupGateLocked) return;
         int targetId = R.id.side_mods;
         if (category == ContentManager.Category.RESOURCE_PACK) targetId = R.id.side_resourcepacks;
         else if (category == ContentManager.Category.SHADER_PACK) targetId = R.id.side_shaders;
@@ -162,10 +281,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void openInstallerScreen() {
-        switchTo(R.id.side_installer, new ComponentInstallerFragment());
+        String mode = setupGateLocked
+                ? ComponentInstallerFragment.MODE_SETUP
+                : ComponentInstallerFragment.MODE_MANAGE;
+        switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
     }
 
     public void openAboutScreen() {
+        if (setupGateLocked) return;
         switchTo(R.id.side_about, new AboutFragment());
     }
 }

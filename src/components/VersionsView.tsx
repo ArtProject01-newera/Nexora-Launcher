@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, ExternalLink, Plus, RefreshCw, Search } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Layers,
+  Play,
+  RefreshCw,
+  Search,
+  Settings2,
+  Trash2,
+} from 'lucide-react';
 import type {
   DownloadQueueItem,
   ForgePromotions,
@@ -7,22 +19,23 @@ import type {
   MojangManifest,
   MojangVersionDetail,
   MojangVersionEntry,
+  SavedVersionProfile,
 } from '../types';
+import { downloadJsonFile, formatBytes, nowTimeLabel, recommendedJavaForVersion } from '../utils/storage';
 
 interface VersionsViewProps {
   manifest: MojangManifest | null;
   loading: boolean;
   error: string | null;
   selectedVersionId: string;
+  savedProfiles: SavedVersionProfile[];
+  onSaveProfile: (profile: SavedVersionProfile) => void;
+  onDeleteProfile: (id: string) => void;
   onSelectVersion: (id: string) => void;
   onRefresh: () => void;
   onQueueDownload: (item: DownloadQueueItem) => void;
-}
-
-function formatBytes(bytes?: number): string {
-  if (!bytes) return '—';
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1)} MB`;
+  onLaunchSelected: () => void;
+  onOpenSettings: () => void;
 }
 
 export function VersionsView({
@@ -30,13 +43,19 @@ export function VersionsView({
   loading,
   error,
   selectedVersionId,
+  savedProfiles,
+  onSaveProfile,
+  onDeleteProfile,
   onSelectVersion,
   onRefresh,
   onQueueDownload,
+  onLaunchSelected,
+  onOpenSettings,
 }: VersionsViewProps) {
-  const [typeFilter, setTypeFilter] = useState<'release' | 'snapshot' | 'old' | 'all'>('release');
+  const [typeFilter, setTypeFilter] = useState<'release' | 'snapshot' | 'modded' | 'old' | 'all'>('release');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<MojangVersionEntry | null>(null);
+  const [selectedLoader, setSelectedLoader] = useState<'vanilla' | 'fabric' | 'quilt' | 'forge'>('vanilla');
   const [detail, setDetail] = useState<MojangVersionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -53,12 +72,13 @@ export function VersionsView({
     return manifest.versions
       .filter((v) => {
         if (typeFilter === 'all') return true;
+        if (typeFilter === 'modded') return savedProfiles.some((p) => p.versionId === v.id);
         if (typeFilter === 'old') return v.type === 'old_beta' || v.type === 'old_alpha';
         return v.type === typeFilter;
       })
       .filter((v) => (q ? v.id.toLowerCase().includes(q) : true))
-      .slice(0, 80);
-  }, [manifest, typeFilter, query]);
+      .slice(0, 90);
+  }, [manifest, typeFilter, query, savedProfiles]);
 
   useEffect(() => {
     if (!manifest?.versions.length) return;
@@ -124,20 +144,47 @@ export function VersionsView({
     };
   }, [selected]);
 
-  const handleSelectEntry = (entry: MojangVersionEntry) => {
-    setSelected(entry);
-    onSelectVersion(entry.id);
-  };
-
   const forgeRec =
     selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-recommended`] : undefined;
   const forgeLatest =
     selected && forgePromos?.promos ? forgePromos.promos[`${selected.id}-latest`] : undefined;
 
+  const activeLoaderVersion =
+    selectedLoader === 'fabric'
+      ? fabricVersions[0]?.loader?.version
+      : selectedLoader === 'quilt'
+        ? quiltVersions[0]?.loader?.version
+        : selectedLoader === 'forge'
+          ? forgeRec ?? forgeLatest
+          : undefined;
+
+  const handleSelectEntry = (entry: MojangVersionEntry) => {
+    setSelected(entry);
+    onSelectVersion(entry.id);
+  };
+
   const copySha1 = (sha: string) => {
     navigator.clipboard.writeText(sha);
     setCopiedSha(true);
     setTimeout(() => setCopiedSha(false), 1800);
+  };
+
+  const handleSaveCurrentProfile = () => {
+    if (!selected) return;
+    const label =
+      selectedLoader === 'vanilla'
+        ? `Minecraft ${selected.id}`
+        : `Minecraft ${selected.id} (${selectedLoader[0].toUpperCase()}${selectedLoader.slice(1)})`;
+    onSaveProfile({
+      id: `prof_${selected.id}_${selectedLoader}_${Date.now().toString(36)}`,
+      versionId: selected.id,
+      name: label,
+      loader: selectedLoader,
+      loaderVersion: activeLoaderVersion,
+      javaMajor: detail?.javaVersion.majorVersion ?? recommendedJavaForVersion(selected.id),
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+    setPlanStatus(`Saved profile "${label}" locally.`);
   };
 
   const exportInstallPlan = () => {
@@ -146,99 +193,136 @@ export function VersionsView({
       schemaVersion: 1,
       versionId: detail.id,
       type: detail.type,
+      loader: selectedLoader,
+      loaderVersion: activeLoaderVersion ?? null,
       mainClass: detail.mainClass,
       requiredJavaMajor: detail.javaVersion.majorVersion,
       client: detail.client,
       loggingConfig: detail.loggingFile ?? null,
       assetIndex: detail.assetIndex,
       libraryCount: detail.libraryCount,
-      installerPipeline: [
-        'versions/<id>/<id>.json',
-        'assets/log_configs/<file.id>',
-        'versions/<id>/<id>.jar (SHA-1 + HTTP Range resume)',
-        'libraries/<path> (rules filtered for Android/Linux)',
-        'assets/indexes/<id>.json',
-        'assets/objects/<hh>/<sha1>',
-        'versions/<id>/installed.marker.json',
-      ],
     };
-    const blob = new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nexora-install-${detail.id}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-
+    downloadJsonFile(`nexora-install-${detail.id}-${selectedLoader}.json`, plan);
     onQueueDownload({
       id: `ver-${detail.id}-${Date.now()}`,
       kind: 'version',
-      title: `Minecraft ${detail.id} Install Plan`,
+      title: `Minecraft ${detail.id} (${selectedLoader})`,
       subtitle: `Java ${detail.javaVersion.majorVersion} · ${formatBytes(detail.client?.size)}`,
       versionId: detail.id,
-      addedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      sizeBytes: detail.client?.size,
+      progress: 100,
+      addedAt: nowTimeLabel(),
       status: 'exported',
     });
-    setPlanStatus(`Exported nexora-install-${detail.id}.json and added to Downloads.`);
+    setPlanStatus(`Exported nexora-install-${detail.id}-${selectedLoader}.json and queued in Downloads.`);
   };
 
   return (
-    <div className="nx-fade-in space-y-5">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+    <div className="nx-fade-in space-y-4">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
-            Minecraft Versions
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
+            Minecraft <span className="text-[var(--nx-accent-bright)]">Versions</span>
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Official Mojang releases, snapshots, legacy builds, and compatible mod loaders.
+            Browse official Mojang releases, snapshots, saved modded profiles, and compatible loaders.
           </p>
         </div>
         <button
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex min-h-[40px] items-center gap-2 self-start whitespace-nowrap rounded-xl border border-white/15 bg-[#121629] px-4 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-purple-400/60 disabled:opacity-50"
+          className="inline-flex min-h-[38px] items-center gap-2 self-start whitespace-nowrap rounded-xl border border-white/15 bg-[#111528] px-4 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-purple-400/60 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh Manifest
         </button>
       </div>
 
+      {/* Saved Profiles Strip */}
+      {savedProfiles.length > 0 && (
+        <section className="nx-panel rounded-2xl p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="inline-flex items-center gap-2 font-display text-sm font-bold text-white">
+              <Bookmark className="h-4 w-4 text-purple-400" />
+              Saved Profiles ({savedProfiles.length})
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {savedProfiles.map((prof) => {
+              const active = selectedVersionId === prof.versionId;
+              return (
+                <div
+                  key={prof.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border p-3 transition-colors ${
+                    active
+                      ? 'border-purple-500/70 bg-purple-500/12'
+                      : 'border-white/[0.08] bg-[#0b0e1e]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectVersion(prof.versionId)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <p className="truncate font-display text-xs font-bold text-white">{prof.name}</p>
+                    <p className="truncate font-mono text-[11px] text-slate-400">
+                      {prof.loader} · Java {prof.javaMajor}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteProfile(prof.id)}
+                    aria-label={`Delete ${prof.name}`}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-4 text-sm text-rose-200">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-sm text-rose-200">
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Version List */}
-        <div className="nx-panel flex flex-col overflow-hidden rounded-2xl lg:col-span-5">
-          <div className="space-y-3 border-b border-white/10 p-4">
+        {/* Left List */}
+        <section className="nx-panel flex flex-col overflow-hidden rounded-2xl lg:col-span-5">
+          <div className="space-y-3 border-b border-white/[0.08] p-4">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search version (e.g. 1.21, 1.16.5, b1.7.3)"
-                className="w-full rounded-xl border border-white/10 bg-[#0B0E1A] py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-purple-500 focus:outline-none"
+                placeholder="Search version (e.g. 1.21, 1.20.4, 1.16.5)"
+                className="nx-input w-full rounded-xl py-2 pl-9 pr-3 text-sm placeholder:text-slate-500"
               />
             </div>
-            <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#0B0E1A] p-1">
-              {([
-                ['release', 'Release'],
-                ['snapshot', 'Snapshot'],
-                ['old', 'Old'],
-                ['all', 'All'],
-              ] as const).map(([tab, label]) => (
+            <div className="grid grid-cols-5 gap-1 rounded-xl bg-[#090c1a] p-1">
+              {(
+                [
+                  ['release', 'Release'],
+                  ['snapshot', 'Snapshot'],
+                  ['modded', 'Saved'],
+                  ['old', 'Old'],
+                  ['all', 'All'],
+                ] as const
+              ).map(([tab, label]) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setTypeFilter(tab)}
-                  className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                     typeFilter === tab
-                      ? 'bg-purple-600 text-white'
-                      : 'text-slate-400 hover:text-slate-100'
+                      ? 'bg-[var(--nx-accent)] text-white'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   {label}
@@ -247,32 +331,40 @@ export function VersionsView({
             </div>
           </div>
 
-          <div className="max-h-[480px] divide-y divide-white/5 overflow-y-auto">
+          <div className="max-h-[500px] divide-y divide-white/[0.05] overflow-y-auto">
             {loading && !manifest ? (
-              <div className="p-6 text-sm text-slate-400">Loading official Mojang manifest...</div>
+              <div className="p-6 text-sm text-slate-400">Loading Mojang manifest...</div>
             ) : filtered.length === 0 ? (
-              <div className="p-6 text-sm text-slate-400">No versions match your filter.</div>
+              <div className="p-6 text-center text-xs text-slate-400">
+                {typeFilter === 'modded'
+                  ? 'No saved profiles yet. Select any version and click Save Profile.'
+                  : 'No versions match your filter.'}
+              </div>
             ) : (
               filtered.map((entry) => {
                 const active = selected?.id === entry.id;
+                const isSaved = savedProfiles.some((p) => p.versionId === entry.id);
                 return (
                   <button
                     key={entry.id}
                     type="button"
                     onClick={() => handleSelectEntry(entry)}
-                    className={`flex w-full items-center justify-between px-4 py-3 text-left transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors ${
                       active
-                        ? 'bg-purple-500/15 text-purple-200'
-                        : 'text-slate-200 hover:bg-[#191E36]'
+                        ? 'bg-purple-500/18 text-purple-100'
+                        : 'text-slate-200 hover:bg-white/[0.03]'
                     }`}
                   >
-                    <div>
-                      <p className="font-mono text-sm font-semibold tabular-nums">{entry.id}</p>
-                      <p className="text-xs text-slate-400">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-2 font-mono text-sm font-bold nx-tabular">
+                        <span className="truncate">{entry.id}</span>
+                        {isSaved && <Bookmark className="h-3 w-3 shrink-0 text-purple-400" />}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
                         {entry.type.replace('_', ' ')} · {entry.releaseTime.slice(0, 10)}
                       </p>
                     </div>
-                    <span className="font-mono text-[11px] text-slate-500">
+                    <span className="shrink-0 font-mono text-[11px] text-slate-500">
                       {active ? 'Selected' : entry.sha1.slice(0, 7)}
                     </span>
                   </button>
@@ -280,49 +372,88 @@ export function VersionsView({
               })
             )}
           </div>
-        </div>
+        </section>
 
-        {/* Version Detail Inspector */}
-        <div className="nx-panel rounded-2xl p-5 sm:p-6 lg:col-span-7">
+        {/* Right Detail Inspector */}
+        <section className="nx-panel rounded-2xl p-5 sm:p-6 lg:col-span-7">
           {!selected ? (
             <p className="text-sm text-slate-400">
-              Select a Minecraft version to inspect official metadata.
+              Select a Minecraft version to inspect metadata and loader compatibility.
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
                 <div>
                   <p className="text-xs text-purple-300">
                     Official Mojang Metadata · {selected.type.replace('_', ' ')}
                   </p>
-                  <h2 className="mt-1 font-display text-2xl font-bold text-white">
+                  <h2 className="mt-1 font-display text-2xl font-extrabold text-white">
                     Minecraft {selected.id}
                   </h2>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={exportInstallPlan}
-                    disabled={!detail}
-                    className="nx-play-btn inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+                    onClick={onLaunchSelected}
+                    className="nx-play-btn inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-1.5 text-xs font-bold text-white"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Export &amp; Queue Plan
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Launch
                   </button>
-                  <a
-                    href={selected.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#191E36] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-purple-400/50"
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentProfile}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-500/40 bg-purple-500/15 px-3.5 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25"
                   >
-                    Raw JSON
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
+                    <Bookmark className="h-3.5 w-3.5" />
+                    Save Profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    aria-label="Version runtime settings"
+                    className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-white/15 bg-[#151a31] text-slate-200 hover:border-purple-400/50"
+                  >
+                    <Settings2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Loader Selection */}
+              <div className="mt-4">
+                <p className="text-xs font-semibold text-slate-300">Mod Loader Selection</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {(
+                    [
+                      ['vanilla', 'Vanilla', 'Official'],
+                      ['fabric', 'Fabric', fabricVersions[0]?.loader?.version ?? 'None'],
+                      ['quilt', 'Quilt', quiltVersions[0]?.loader?.version ?? 'None'],
+                      ['forge', 'Forge', forgeRec ?? forgeLatest ?? 'None'],
+                    ] as const
+                  ).map(([key, label, ver]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSelectedLoader(key)}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                        selectedLoader === key
+                          ? 'border-purple-400 bg-purple-500/18 text-white'
+                          : 'border-white/10 bg-[#0b0e1e] text-slate-300 hover:border-purple-400/40'
+                      }`}
+                    >
+                      <p className="flex items-center gap-1.5 text-xs font-bold">
+                        <Layers className="h-3.5 w-3.5 text-purple-400" />
+                        {label}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">{ver}</p>
+                    </button>
+                  ))}
                 </div>
               </div>
 
               {planStatus && (
-                <div className="mt-4 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 py-2.5 text-xs text-purple-200">
+                <div className="mt-4 rounded-xl border border-purple-500/35 bg-purple-500/12 px-3.5 py-2.5 text-xs text-purple-200">
                   {planStatus}
                 </div>
               )}
@@ -332,45 +463,46 @@ export function VersionsView({
               ) : detailError ? (
                 <p className="mt-5 text-sm text-rose-300">Error: {detailError}</p>
               ) : detail ? (
-                <div className="mt-5 space-y-5">
-                  <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="rounded-xl bg-[#0B0E1A] p-4">
-                      <dt className="text-xs text-slate-400">Required Java Runtime</dt>
-                      <dd className="mt-1 font-mono text-lg font-bold tabular-nums text-purple-300">
+                <div className="mt-5 space-y-4">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl bg-[#0b0e1e] p-3.5">
+                      <dt className="text-[11px] text-slate-400">Required Java</dt>
+                      <dd className="mt-1 font-mono text-lg font-bold nx-tabular text-purple-300">
                         Java {detail.javaVersion.majorVersion}
                       </dd>
-                      <dd className="mt-0.5 text-xs text-slate-500">
-                        {detail.javaVersion.majorVersion === 21
-                          ? 'ARM64 supported · ARMv7 requires caution'
-                          : 'ARM64 & ARMv7 supported with JRE'}
-                      </dd>
                     </div>
-                    <div className="rounded-xl bg-[#0B0E1A] p-4">
-                      <dt className="text-xs text-slate-400">Client JAR Size</dt>
-                      <dd className="mt-1 font-mono text-lg font-bold tabular-nums text-white">
+                    <div className="rounded-xl bg-[#0b0e1e] p-3.5">
+                      <dt className="text-[11px] text-slate-400">Client JAR</dt>
+                      <dd className="mt-1 font-mono text-lg font-bold nx-tabular text-white">
                         {formatBytes(detail.client?.size)}
                       </dd>
-                      <dd className="mt-0.5 text-xs tabular-nums text-slate-500">
-                        {detail.libraryCount} libraries · Assets {formatBytes(detail.assetIndex?.totalSize)}
+                    </div>
+                    <div className="rounded-xl bg-[#0b0e1e] p-3.5">
+                      <dt className="text-[11px] text-slate-400">Assets &amp; Libs</dt>
+                      <dd className="mt-1 font-mono text-sm font-bold nx-tabular text-white">
+                        {detail.libraryCount} libs
+                      </dd>
+                      <dd className="font-mono text-[11px] nx-tabular text-slate-500">
+                        {formatBytes(detail.assetIndex?.totalSize)} assets
                       </dd>
                     </div>
                   </dl>
 
                   {detail.client?.sha1 && (
                     <div>
-                      <p className="text-xs text-slate-400">Official Client SHA-1 Checksum</p>
-                      <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-2.5">
+                      <p className="text-[11px] text-slate-400">Official Client SHA-1 Checksum</p>
+                      <div className="mt-1.5 flex items-center gap-2 rounded-xl border border-white/10 bg-[#0b0e1e] px-3 py-2">
                         <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-300">
                           {detail.client.sha1}
                         </code>
                         <button
                           type="button"
                           onClick={() => copySha1(detail.client!.sha1!)}
+                          aria-label="Copy SHA-1"
                           className="shrink-0 text-slate-400 hover:text-purple-300"
-                          aria-label="Copy SHA-1 checksum"
                         >
                           {copiedSha ? (
-                            <Check className="h-4 w-4 text-purple-300" />
+                            <Check className="h-4 w-4 text-emerald-400" />
                           ) : (
                             <Copy className="h-4 w-4" />
                           )}
@@ -379,59 +511,35 @@ export function VersionsView({
                     </div>
                   )}
 
-                  {/* Official Mod Loaders */}
-                  <div className="divide-y divide-white/10 border-t border-white/10">
-                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-sm font-semibold text-white">Fabric Loader</p>
-                        <p className="text-xs text-slate-500">meta.fabricmc.net</p>
-                      </div>
-                      <p className="font-mono text-xs text-slate-200">
-                        {fabricVersions[0]?.loader?.version
-                          ? `Latest ${fabricVersions[0].loader.version}`
-                          : 'No build listed'}
-                      </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={exportInstallPlan}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download Install Plan
+                      </button>
+                      <a
+                        href={selected.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#151a31] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-purple-400/50"
+                      >
+                        Raw JSON
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
                     </div>
-                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-sm font-semibold text-white">Quilt Loader</p>
-                        <p className="text-xs text-slate-500">meta.quiltmc.org</p>
-                      </div>
-                      <p className="font-mono text-xs text-slate-200">
-                        {quiltVersions[0]?.loader?.version
-                          ? `Latest ${quiltVersions[0].loader.version}`
-                          : 'No build listed'}
-                      </p>
-                    </div>
-                    <div className="flex flex-col justify-between gap-1 py-3 sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-sm font-semibold text-white">Minecraft Forge</p>
-                        <p className="text-xs text-slate-500">files.minecraftforge.net</p>
-                      </div>
-                      <p className="font-mono text-xs text-slate-200">
-                        {forgeRec
-                          ? `Recommended ${forgeRec}`
-                          : forgeLatest
-                            ? `Latest ${forgeLatest}`
-                            : 'No promo build listed'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-xs text-slate-400">
-                    <span>
-                      Main class: <code className="text-slate-200">{detail.mainClass ?? '—'}</code>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-purple-300">
-                      <Download className="h-3.5 w-3.5" />
-                      Install on Android via Versions tab
-                    </span>
+                    <code className="truncate font-mono text-[11px] text-slate-500">
+                      {detail.mainClass ?? '—'}
+                    </code>
                   </div>
                 </div>
               ) : null}
             </>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

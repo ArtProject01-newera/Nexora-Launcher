@@ -3,92 +3,174 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
-    --font-body: 'DM Sans', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --nx-canvas: #080a14;
-    --nx-sidebar: #0c0f1d;
-    --nx-surface: #121629;
-    --nx-surface-glass: rgba(16, 20, 38, 0.78);
-    --nx-elevated: #191e36;
+    /* Core NEXORA Design Tokens — Dark Navy + Purple Accent */
+    --nx-canvas: #070914;
+    --nx-sidebar: #0b0e1c;
+    --nx-surface: #111528;
+    --nx-surface-2: #151a31;
+    --nx-surface-glass: rgba(16, 20, 40, 0.84);
+    --nx-elevated: #1b213d;
     --nx-border: rgba(167, 139, 250, 0.14);
-    --nx-purple: #8b5cf6;
-    --nx-purple-bright: #a855f7;
-    --nx-purple-deep: #6d28d9;
+    --nx-border-subtle: rgba(148, 163, 184, 0.1);
+    --nx-border-strong: rgba(168, 85, 247, 0.36);
+
+    /* Text Tokens */
+    --nx-text: #f8fafc;
+    --nx-text-secondary: #cbd5e1;
+    --nx-text-muted: #94a3b8;
+
+    /* Accent Tokens (overrideable via data-accent) */
+    --nx-accent: #8b5cf6;
+    --nx-accent-bright: #a855f7;
+    --nx-accent-deep: #6d28d9;
+    --nx-accent-soft: rgba(139, 92, 246, 0.16);
+    --nx-accent-glow: rgba(139, 92, 246, 0.45);
+
+    /* Semantic Status Tokens */
+    --nx-success: #22c55e;
+    --nx-warning: #f59e0b;
+    --nx-error: #f43f5e;
+    --nx-info: #38bdf8;
+  }
+
+  :root[data-accent='violet'] {
+    --nx-accent: #9333ea;
+    --nx-accent-bright: #c084fc;
+    --nx-accent-deep: #581c87;
+    --nx-accent-soft: rgba(147, 51, 234, 0.18);
+    --nx-accent-glow: rgba(168, 85, 247, 0.5);
+  }
+
+  :root[data-accent='indigo'] {
+    --nx-accent: #6366f1;
+    --nx-accent-bright: #818cf8;
+    --nx-accent-deep: #4338ca;
+    --nx-accent-soft: rgba(99, 102, 241, 0.18);
+    --nx-accent-glow: rgba(99, 102, 241, 0.48);
+  }
+
+  html {
+    background-color: var(--nx-canvas);
+    color: var(--nx-text);
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-body);
     background-color: var(--nx-canvas);
-    color: #f8fafc;
+    background-image:
+      radial-gradient(ellipse 60% 42% at 68% -6%, rgba(124, 58, 237, 0.16), transparent 70%),
+      radial-gradient(ellipse 35% 30% at 8% 92%, rgba(88, 28, 135, 0.12), transparent 70%);
+    background-attachment: fixed;
+    color: var(--nx-text);
     overflow-x: hidden;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   code, pre, .font-mono {
     font-family: var(--font-mono);
   }
 
-  /* Slim dark scrollbar matching the PC gaming launcher look */
+  /* Slim dark scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #0a0d19;
+    background: rgba(7, 9, 20, 0.65);
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(139, 92, 246, 0.35);
+    background: rgba(139, 92, 246, 0.34);
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(168, 85, 247, 0.55);
+    background: rgba(168, 85, 247, 0.56);
   }
 }
 
 .nx-glass {
   background: var(--nx-surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--nx-border);
+  box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.65);
 }
 
 .nx-panel {
   background: var(--nx-surface);
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--nx-border-subtle);
+  box-shadow: 0 8px 24px -18px rgba(0, 0, 0, 0.55);
+}
+
+.nx-panel-hover {
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nx-panel-hover:hover {
+  border-color: var(--nx-border-strong);
+  background-color: var(--nx-surface-2);
 }
 
 .nx-play-btn {
-  background: linear-gradient(135deg, #a855f7 0%, #7c3aed 65%, #6d28d9 100%);
-  box-shadow: 0 10px 28px -6px rgba(124, 58, 237, 0.65);
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+  background: linear-gradient(135deg, var(--nx-accent-bright) 0%, var(--nx-accent) 55%, var(--nx-accent-deep) 100%);
+  box-shadow: 0 10px 26px -8px var(--nx-accent-glow);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 160ms ease,
+    box-shadow 160ms ease;
 }
 
-.nx-play-btn:hover {
+.nx-play-btn:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 14px 34px -6px rgba(168, 85, 247, 0.78);
+  box-shadow: 0 14px 32px -8px var(--nx-accent-glow);
   transform: translateY(-1px);
 }
 
-.nx-play-btn:active {
-  transform: translateY(0) scale(0.98);
+.nx-play-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
 }
 
 .nx-nav-active {
-  background: linear-gradient(90deg, #9333ea 0%, #6d28d9 100%);
-  box-shadow: 0 6px 20px -6px rgba(147, 51, 234, 0.7);
+  background: linear-gradient(90deg, var(--nx-accent) 0%, var(--nx-accent-deep) 100%);
+  box-shadow: 0 6px 20px -8px var(--nx-accent-glow);
+}
+
+.nx-input {
+  background-color: #090c1a;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--nx-text);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.nx-input:focus {
+  outline: none;
+  border-color: var(--nx-accent-bright);
+  background-color: #0b0f21;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .nx-play-btn,
+  .nx-panel-hover,
   .nx-fade-in {
     transition: none !important;
     animation: none !important;
   }
+}
+
+:root[data-motion='reduced'] .nx-play-btn,
+:root[data-motion='reduced'] .nx-panel-hover,
+:root[data-motion='reduced'] .nx-fade-in {
+  transition: none !important;
+  animation: none !important;
 }
 
 @keyframes nxFadeIn {
@@ -103,5 +185,15 @@
 }
 
 .nx-fade-in {
-  animation: nxFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: nxFadeIn 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nx-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact density adjustment controlled from Appearance settings */
+:root[data-density='compact'] main {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
 }

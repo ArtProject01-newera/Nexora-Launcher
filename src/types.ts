@@ -112,19 +112,68 @@ export interface ControlButtonConfig {
   toggleable?: boolean;
 }
 
+export type AccentPreset = 'purple' | 'violet' | 'indigo';
+export type UiDensity = 'comfortable' | 'compact';
+
 export interface LaunchConfigModel {
+  // Core Launch & Runtime
   versionId: string;
   allocatedRamMb: number;
+  minRamMb: number;
   resolutionScale: number;
   renderer: 'GL4ES' | 'ANGLE' | 'ZINK' | 'VIRGL';
-  javaMajor: 8 | 17 | 21;
+  javaMajor: 8 | 17 | 21 | 25;
+  autoSelectJava: boolean;
+  javaHomeOverride: string;
   customJvmArgs: string;
+  lowRamGuard: boolean;
+
+  // General
+  language: 'en' | 'id';
+  startupTab: NavTabId;
+  checkManifestOnBoot: boolean;
+  confirmDestructive: boolean;
+  targetAbi: 'arm64-v8a' | 'armeabi-v7a';
+
+  // Video & Graphics
+  fpsLimit: number;
+  fullscreenImmersive: boolean;
+  ignoreNotch: boolean;
+  vsyncEnabled: boolean;
+
+  // Gamepad
+  gamepadDeadzone: number;
+  gamepadSensitivity: number;
+  gamepadProfile: 'xbox' | 'playstation' | 'generic';
+
+  // Audio
   audioEnabled: boolean;
+  audioDriver: 'opensl' | 'aaudio' | 'null';
+  audioBufferSize: 512 | 1024 | 2048;
+  masterVolume: number;
+
+  // Storage & Files
+  storageMode: 'scoped' | 'saf';
+  autoCleanCache: boolean;
+  isolateProfiles: boolean;
+
+  // Advanced
+  verboseLogging: boolean;
+  crashDetails: boolean;
+  legacyTlsFallback: boolean;
+  forceMemoryGC: boolean;
+
+  // Appearance
+  accentPreset: AccentPreset;
+  uiDensity: UiDensity;
+  reducedMotion: boolean;
+  showSplash: boolean;
+  sidebarCollapsed: boolean;
 }
 
 export type NavTabId =
-  | 'installer'
   | 'home'
+  | 'installer'
   | 'versions'
   | 'accounts'
   | 'mods'
@@ -135,15 +184,25 @@ export type NavTabId =
   | 'files'
   | 'about';
 
+export type DownloadStatus =
+  | 'queued'
+  | 'paused'
+  | 'ready'
+  | 'exported'
+  | 'cancelled'
+  | 'failed';
+
 export interface DownloadQueueItem {
   id: string;
-  kind: 'version' | 'mod' | 'resourcepack' | 'shader' | 'loader';
+  kind: 'version' | 'mod' | 'resourcepack' | 'shader' | 'loader' | 'component';
   title: string;
   subtitle: string;
   url?: string;
   versionId?: string;
+  sizeBytes?: number;
+  progress: number;
   addedAt: string;
-  status: 'queued' | 'exported' | 'ready';
+  status: DownloadStatus;
 }
 
 export interface OfflineProfile {
@@ -154,26 +213,131 @@ export interface OfflineProfile {
   createdAt: string;
 }
 
-export type ComponentInstallState = 'waiting' | 'installing' | 'installed' | 'failed';
+export interface SavedVersionProfile {
+  id: string;
+  versionId: string;
+  name: string;
+  loader: 'vanilla' | 'fabric' | 'quilt' | 'forge';
+  loaderVersion?: string;
+  javaMajor: number;
+  ramMb?: number;
+  createdAt: string;
+}
+
+export interface InstalledContentItem {
+  id: string;
+  type: 'mod' | 'resourcepack' | 'shader';
+  title: string;
+  filename: string;
+  version: string;
+  author: string;
+  mcVersion: string;
+  loader: string;
+  sizeBytes: number;
+  enabled: boolean;
+  iconUrl?: string;
+  source: 'modrinth' | 'local-zip';
+  addedAt: string;
+  downloadUrl?: string;
+  description?: string;
+  zipEntries?: string[];
+}
+
+export interface ActivityEvent {
+  id: string;
+  kind: 'version' | 'mod' | 'resourcepack' | 'shader' | 'account' | 'installer' | 'settings' | 'file';
+  title: string;
+  detail: string;
+  timestamp: string;
+  tone: 'success' | 'info' | 'warning';
+}
+
+export interface VirtualFileEntry {
+  id: string;
+  folder: string;
+  name: string;
+  kind: 'file' | 'folder';
+  sizeBytes: number;
+  modifiedAt: string;
+  mime?: string;
+  zipEntries?: string[];
+  note?: string;
+}
+
+export type ComponentInstallState =
+  | 'waiting'
+  | 'ready_to_download'
+  | 'installing'
+  | 'installed'
+  | 'repair_needed'
+  | 'missing'
+  | 'unsupported'
+  | 'failed';
+
+export type SetupState = 'needs_setup' | 'needs_repair' | 'completed_valid';
+
+export interface PersistedSetupRecord {
+  setupCompleted: boolean;
+  manifestSchemaVersion: number;
+  manifestUpdatedAt: string;
+  targetAbi: 'arm64-v8a' | 'armeabi-v7a';
+  installDir: string;
+  completedAt: string;
+  lastVerifiedAt: string;
+  components: Record<
+    string,
+    {
+      version: string;
+      abi: string;
+      sha256: string | null;
+    }
+  >;
+}
 
 export interface ComponentStatusItem {
   id: string;
   name: string;
   description: string;
+  version?: string;
   archiveName: string;
+  archiveFormat?: string;
   mandatory: boolean;
   supportedOnAbi: boolean;
   available: boolean;
+  installed?: boolean;
+  repairNeeded?: boolean;
+  repairReason?: string | null;
   sizeBytes: number;
+  localArchiveBytes?: number;
   sha256: string | null;
+  allArtifactsVerified?: boolean;
+  artifactCount?: number;
+  downloadUrl?: string | null;
+  sourceHost?: string | null;
+  sourceNote?: string;
+  requiredFiles?: string[];
+  dependencies?: string[];
   status: ComponentInstallState;
   detail: string;
 }
 
 export interface ComponentStatusResponse {
   abi: 'arm64-v8a' | 'armeabi-v7a';
+  architectureLabel?: string;
+  manifestFile?: string;
+  manifestSchemaVersion?: number;
+  manifestUpdatedAt?: string;
+  manifestNotes?: string;
   assetsDir: string;
+  installDir?: string;
+  setupState?: SetupState;
+  allMandatoryInstalled?: boolean;
   canInstall: boolean;
+  mandatoryTotal?: number;
+  mandatoryValid?: number;
+  validCount?: number;
   missingMandatory: string[];
+  totalDownloadBytes?: number;
+  verifiedAt?: string;
   components: ComponentStatusItem[];
 }

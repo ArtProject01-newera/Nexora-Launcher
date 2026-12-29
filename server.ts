@@ -326,16 +326,85 @@ async function startServer() {
     }
   });
 
-  // 11. Real local component package inspection (flavor-isolated disk scan — zero mock installs)
-  app.get('/api/components/status', (req, res) => {
-    const rawAbi = typeof req.query.abi === 'string' ? req.query.abi : 'arm64-v8a';
-    const abi = rawAbi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+  // 11. Real manifest-driven component inspection & validation (zero mock installs)
+  const ALLOWED_MANIFEST_HOSTS = new Set([
+    'github.com',
+    'release-assets.githubusercontent.com',
+    'objects.githubusercontent.com',
+    'raw.githubusercontent.com',
+    'repo1.maven.org',
+  ]);
+  const SHA256_RE = /^[0-9a-fA-F]{64}$/;
+
+  const isAllowedHttps = (rawUrl?: string): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return parsed.protocol === 'https:' && ALLOWED_MANIFEST_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+
+  const COMPONENT_DESCRIPTIONS: Record<string, string> = {
+    java_8: 'Runtime Java 8 for Minecraft 1.16 and older',
+    java_17: 'Runtime Java 17 LTS for Minecraft 1.17 – 1.20.4',
+    java_21: 'Runtime Java 21 LTS for Minecraft 1.20.5+',
+    java_25: 'Optional Java 25 OpenJDK Mobile runtime',
+    caciocavallo: 'AWT GUI rendering backend for Java on Android',
+    lwjgl: 'LWJGL 3 graphics, windowing, and input libraries',
+    jna: 'Java Native Access bridge for Android system calls',
+    native_libs: 'Native GL4ES, OpenAL, and LWJGL .so binaries',
+    launcher_components: 'NEXORA patchers, injectors, and Log4j security XMLs',
+  };
+
+  interface RawArtifact {
+    fileName?: string;
+    downloadUrl?: string;
+    sha256?: string;
+    sizeBytes?: number;
+  }
+
+  interface RawManifestComponent {
+    id: string;
+    name: string;
+    version?: string;
+    supportedAbi?: string;
+    archiveFormat?: string;
+    archiveName?: string;
+    downloadUrl?: string;
+    sha256?: string;
+    sizeBytes?: number;
+    mandatory?: boolean;
+    minAndroidApi?: number;
+    requiredFiles?: string[];
+    dependencies?: string[];
+    artifacts?: RawArtifact[];
+    status?: string;
+    sourceNote?: string;
+  }
+
+  interface RawManifestDoc {
+    schemaVersion?: number;
+    targetAbi?: string;
+    architectureLabel?: string;
+    updatedAt?: string;
+    notes?: string;
+    components?: RawManifestComponent[];
+  }
+
+  const inspectComponentsForAbi = (rawAbi: string) => {
+    const abi: 'arm64-v8a' | 'armeabi-v7a' = rawAbi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
     const isArm64 = abi === 'arm64-v8a';
     const flavor = isArm64 ? 'arm64' : 'armv7';
     const flavorAssetsDir = path.join(ANDROID_DIR, 'app', 'src', flavor, 'assets', 'components');
     const sharedAssetsDir = path.join(ANDROID_DIR, 'app', 'src', 'main', 'assets', 'components');
+    const runtimeRootDir = path.join(ROOT_DIR, '.nexora-runtime', abi);
 
-    const resolveAsset = (filename: string): string | null => {
+    const resolveAsset = (filename?: string): string | null => {
+      if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+        return null;
+      }
       const f1 = path.join(flavorAssetsDir, filename);
       if (fs.existsSync(f1) && fs.statSync(f1).isFile()) return f1;
       const f2 = path.join(sharedAssetsDir, filename);
@@ -343,126 +412,211 @@ async function startServer() {
       return null;
     };
 
-    let manifestMap: Record<string, { sha256?: string; requiredFiles?: string[] }> = {};
-    const manifestPath = resolveAsset('components_manifest.json');
+    const manifestFileName = `${abi}.json`;
+    const manifestPath = resolveAsset(manifestFileName) || resolveAsset('component_sources.json');
+    let manifestDoc: RawManifestDoc = {};
     if (manifestPath) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
-          components?: Record<string, { sha256?: string; requiredFiles?: string[] }>;
-        };
-        if (parsed && parsed.components && typeof parsed.components === 'object') {
-          manifestMap = parsed.components;
-        }
+        manifestDoc = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as RawManifestDoc;
       } catch {
-        manifestMap = {};
+        manifestDoc = {};
       }
     }
 
-    const specs = [
-      {
-        id: 'java_8',
-        name: 'Java Runtime 8',
-        description: 'Runtime Java 8 untuk Minecraft',
-        archiveName: `jre-8-${abi}.zip`,
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'java_17',
-        name: 'Java Runtime 17',
-        description: 'Runtime Java 17 untuk Minecraft',
-        archiveName: `jre-17-${abi}.zip`,
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'java_21',
-        name: 'Java Runtime 21',
-        description: 'Runtime Java 21 untuk Minecraft',
-        archiveName: `jre-21-${abi}.zip`,
-        mandatory: isArm64,
-        supportedOnAbi: isArm64,
-      },
-      {
-        id: 'java_25',
-        name: 'Java Runtime 25',
-        description: 'Runtime Java 25 untuk Minecraft',
-        archiveName: `jre-25-${abi}.zip`,
-        mandatory: false,
-        supportedOnAbi: isArm64,
-      },
-      {
-        id: 'caciocavallo',
-        name: 'CacioCavallo',
-        description: 'Backend GUI untuk Java',
-        archiveName: 'caciocavallo.zip',
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'lwjgl',
-        name: 'LWJGL',
-        description: 'Library grafis dan input',
-        archiveName: 'lwjgl.zip',
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'jna',
-        name: 'JNA',
-        description: 'Akses fungsi sistem Android',
-        archiveName: 'jna.zip',
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'native_libs',
-        name: 'Native Libraries (ARM64 & ARMv7)',
-        description: 'Library native untuk perangkat Anda',
-        archiveName: `native-libs-${abi}.zip`,
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-      {
-        id: 'launcher_components',
-        name: 'Launcher Components',
-        description: 'Komponen utama NEXORA Launcher',
-        archiveName: 'launcher-components.zip',
-        mandatory: true,
-        supportedOnAbi: true,
-      },
-    ];
+    const rawComponents = Array.isArray(manifestDoc.components) ? manifestDoc.components : [];
+    const components = rawComponents.map((mc) => {
+      const supportedOnAbi =
+        mc.supportedAbi === 'all' || !mc.supportedAbi || mc.supportedAbi === abi;
+      const mandatory = Boolean(mc.mandatory) && supportedOnAbi;
+      const requiredFiles = Array.isArray(mc.requiredFiles) ? mc.requiredFiles : [];
+      const dependencies = Array.isArray(mc.dependencies) ? mc.dependencies : [];
+      const artifacts = Array.isArray(mc.artifacts) ? mc.artifacts : [];
 
-    const components = specs.map((spec) => {
-      const resolved = resolveAsset(spec.archiveName);
-      const sizeBytes = resolved ? fs.statSync(resolved).size : 0;
-      const available = Boolean(resolved) && sizeBytes > 0;
-      const manifestEntry = manifestMap[spec.archiveName];
+      const totalManifestBytes =
+        artifacts.length > 0
+          ? artifacts.reduce((sum, a) => sum + (Number(a.sizeBytes) || 0), 0)
+          : Number(mc.sizeBytes) || 0;
+
+      const allArtifactsVerified =
+        artifacts.length > 0
+          ? artifacts.every(
+              (a) =>
+                Boolean(a.fileName) &&
+                isAllowedHttps(a.downloadUrl) &&
+                Boolean(a.sha256 && SHA256_RE.test(a.sha256))
+            )
+          : isAllowedHttps(mc.downloadUrl) && Boolean(mc.sha256 && SHA256_RE.test(mc.sha256));
+
+      const primaryUrl = artifacts.length > 0 ? artifacts[0].downloadUrl ?? null : mc.downloadUrl ?? null;
+      const primarySha = artifacts.length > 0 ? artifacts[0].sha256 ?? null : mc.sha256 ?? null;
+      const primaryHost = (() => {
+        if (!primaryUrl) return null;
+        try {
+          return new URL(primaryUrl).hostname;
+        } catch {
+          return null;
+        }
+      })();
+
+      // Check real local archive or extracted runtime receipt on disk (never fake installed)
+      const localArchive = resolveAsset(mc.archiveName);
+      const localArchiveBytes = localArchive ? fs.statSync(localArchive).size : 0;
+      const installedDir = path.join(runtimeRootDir, mc.id);
+      const receiptPath = path.join(installedDir, '.nexora_installed.json');
+      let isInstalledValid = false;
+      let repairNeeded = false;
+      let repairReason: string | null = null;
+
+      if (fs.existsSync(installedDir) && fs.statSync(installedDir).isDirectory()) {
+        if (!fs.existsSync(receiptPath)) {
+          repairNeeded = true;
+          repairReason = 'Receipt .nexora_installed.json missing';
+        } else {
+          try {
+            const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as {
+              componentId?: string;
+              abi?: string;
+              entryCount?: number;
+            };
+            if (receipt.componentId !== mc.id || (receipt.entryCount ?? 0) <= 0) {
+              repairNeeded = true;
+              repairReason = 'Receipt corrupt or incomplete';
+            } else if (receipt.abi !== abi) {
+              repairNeeded = true;
+              repairReason = `ABI mismatch (${receipt.abi} != ${abi})`;
+            } else {
+              const missingReq = requiredFiles.find((rel) => {
+                const candidate = path.resolve(installedDir, rel);
+                return (
+                  !candidate.startsWith(installedDir + path.sep) ||
+                  !fs.existsSync(candidate) ||
+                  fs.statSync(candidate).size === 0
+                );
+              });
+              if (missingReq) {
+                repairNeeded = true;
+                repairReason = `Missing required file: ${missingReq}`;
+              } else {
+                isInstalledValid = true;
+              }
+            }
+          } catch {
+            repairNeeded = true;
+            repairReason = 'Unreadable receipt JSON';
+          }
+        }
+      }
+
+      const hasLocalArchive = Boolean(localArchive) && localArchiveBytes > 0;
+      const available = isInstalledValid || hasLocalArchive;
+      const status = !supportedOnAbi
+        ? 'unsupported'
+        : isInstalledValid
+          ? 'installed'
+          : repairNeeded
+            ? 'repair_needed'
+            : hasLocalArchive
+              ? 'waiting'
+              : allArtifactsVerified
+                ? 'ready_to_download'
+                : 'missing';
+
+      const detail = !supportedOnAbi
+        ? `Not required / unsupported on ${abi}`
+        : isInstalledValid
+          ? `Verified on disk (${mc.version ?? 'manifest'})`
+          : repairNeeded
+            ? `Repair needed: ${repairReason}`
+            : hasLocalArchive
+              ? `Local archive ready (${Math.max(1, Math.round(localArchiveBytes / 1024))} KB)`
+              : allArtifactsVerified
+                ? `Official HTTPS manifest verified (${primaryHost ?? 'upstream'}) · SHA-256 pinned`
+                : mc.sourceNote || `Pending verified source for ${mc.archiveName ?? mc.id}`;
+
       return {
-        ...spec,
+        id: mc.id,
+        name: mc.name,
+        description: COMPONENT_DESCRIPTIONS[mc.id] || mc.sourceNote || 'Android runtime component',
+        version: mc.version ?? '',
+        archiveName: mc.archiveName ?? `${mc.id}.zip`,
+        archiveFormat: mc.archiveFormat ?? 'zip',
+        mandatory,
+        supportedOnAbi,
         available,
-        sizeBytes,
-        sha256: manifestEntry?.sha256 ?? null,
-        status: 'waiting' as const,
-        detail: !spec.supportedOnAbi
-          ? `Tidak tersedia untuk ${abi}`
-          : available
-            ? `Paket lokal tersedia (${Math.max(1, Math.round(sizeBytes / 1024))} KB)`
-            : `${spec.mandatory ? 'File wajib belum tersedia' : 'Opsional belum tersedia'}: ${spec.archiveName}`,
+        installed: isInstalledValid,
+        repairNeeded,
+        repairReason,
+        sizeBytes: totalManifestBytes > 0 ? totalManifestBytes : localArchiveBytes,
+        localArchiveBytes,
+        sha256: primarySha,
+        allArtifactsVerified,
+        artifactCount: artifacts.length > 0 ? artifacts.length : primaryUrl ? 1 : 0,
+        downloadUrl: primaryUrl,
+        sourceHost: primaryHost,
+        sourceNote: mc.sourceNote ?? '',
+        requiredFiles,
+        dependencies,
+        status,
+        detail,
       };
     });
 
-    const missingMandatory = components
-      .filter((c) => c.mandatory && c.supportedOnAbi && !c.available)
+    const mandatoryComponents = components.filter((c) => c.mandatory && c.supportedOnAbi);
+    const mandatoryValid = mandatoryComponents.filter((c) => c.installed).length;
+    const missingMandatory = mandatoryComponents
+      .filter((c) => !c.installed && !c.available)
       .map((c) => c.archiveName);
+    const unverifiedMandatory = mandatoryComponents
+      .filter((c) => !c.installed)
+      .map((c) => c.id);
+    const hasRepairNeeded = components.some((c) => c.repairNeeded);
+    const allMandatoryInstalled =
+      mandatoryComponents.length > 0 && unverifiedMandatory.length === 0;
+    const totalDownloadBytes = components
+      .filter((c) => c.supportedOnAbi && !c.installed && c.allArtifactsVerified)
+      .reduce((sum, c) => sum + c.sizeBytes, 0);
 
-    res.json({
+    const setupState: 'needs_setup' | 'needs_repair' | 'completed_valid' = allMandatoryInstalled
+      ? 'completed_valid'
+      : hasRepairNeeded
+        ? 'needs_repair'
+        : 'needs_setup';
+
+    return {
       abi,
+      architectureLabel: manifestDoc.architectureLabel ?? (isArm64 ? 'ARM64 (64-bit)' : 'ARMv7 (32-bit)'),
+      manifestFile: `android-project/app/src/main/assets/components/${manifestFileName}`,
+      manifestSchemaVersion: manifestDoc.schemaVersion ?? 0,
+      manifestUpdatedAt: manifestDoc.updatedAt ?? '',
+      manifestNotes: manifestDoc.notes ?? '',
       assetsDir: `android-project/app/src/${flavor}/assets/components/`,
-      canInstall: missingMandatory.length === 0 && components.some((c) => c.supportedOnAbi && c.available),
+      installDir: `.nexora-runtime/${abi}/`,
+      setupState,
+      allMandatoryInstalled,
+      canInstall: unverifiedMandatory.length === 0 || components.some((c) => c.supportedOnAbi && c.allArtifactsVerified),
+      mandatoryTotal: mandatoryComponents.length,
+      mandatoryValid,
+      validCount: components.filter((c) => c.installed).length,
       missingMandatory,
+      totalDownloadBytes,
+      verifiedAt: new Date().toISOString(),
       components,
-    });
+    };
+  };
+
+  app.get('/api/components/status', (req, res) => {
+    const rawAbi = typeof req.query.abi === 'string' ? req.query.abi : 'arm64-v8a';
+    res.json(inspectComponentsForAbi(rawAbi));
+  });
+
+  app.post('/api/components/validate', (req, res) => {
+    const rawAbi =
+      typeof req.body?.abi === 'string'
+        ? req.body.abi
+        : typeof req.query.abi === 'string'
+          ? req.query.abi
+          : 'arm64-v8a';
+    res.json(inspectComponentsForAbi(rawAbi));
   });
 
   // Mount Vite middleware in dev or static dist in prod

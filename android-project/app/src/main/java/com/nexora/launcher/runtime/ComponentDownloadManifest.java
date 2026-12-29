@@ -172,8 +172,16 @@ public class ComponentDownloadManifest {
         return root.targetAbi != null ? root.targetAbi : "";
     }
 
+    public int getSchemaVersion() {
+        return root.schemaVersion;
+    }
+
     public String getUpdatedAt() {
         return root.updatedAt != null ? root.updatedAt : "";
+    }
+
+    public String getNotes() {
+        return root.notes != null ? root.notes : "";
     }
 
     /**
