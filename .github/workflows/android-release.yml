@@ -21,6 +21,12 @@ on:
 permissions:
   contents: read
 
+env:
+  ANDROID_COMPILE_SDK: '34'
+  ANDROID_BUILD_TOOLS: '34.0.0'
+  GRADLE_VERSION: '8.7'
+  JAVA_VERSION: '17'
+
 jobs:
   audit-and-test:
     name: Unit Tests, Secret Scan & Native ABI Audit
@@ -36,15 +42,52 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Verify Android SDK, Java, Gradle & adb
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: ANDROID_HOME is not set or directory does not exist."
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
+
+          if [ ! -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" ]; then
+            echo "ERROR: Missing Android SDK platform android-${ANDROID_COMPILE_SDK}."
+            exit 1
+          fi
+          if [ ! -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" ]; then
+            echo "ERROR: Missing Android Build Tools ${ANDROID_BUILD_TOOLS}."
+            exit 1
+          fi
+
+          if [ -x "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+
+          java -version
+          "$GRADLE_CMD" --version
+          "$SDK_ROOT/platform-tools/adb" version
 
       - name: Run native ELF ABI verification script
         run: |
@@ -60,15 +103,27 @@ jobs:
           echo "Credential scan passed."
 
       - name: Run JUnit unit tests (ARM64 & ARMv7 flavors)
-        run: gradle testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+        id: unit-tests
+        run: "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+
+      - name: Check unit test report availability
+        id: check-test-reports
+        if: always()
+        run: |
+          if [ -d "app/build/reports/tests" ] && [ -n "$(find app/build/reports/tests -type f 2>/dev/null | head -n 1)" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No unit test reports generated."
+          fi
 
       - name: Upload unit test reports
-        if: always()
+        if: always() && steps.check-test-reports.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nexora-unit-test-reports
           path: android-project/app/build/reports/tests/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   build-debug-apks:
     name: Build & Verify Debug APKs (ARM64 & ARMv7)
@@ -85,28 +140,59 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Verify Android SDK, Java, Gradle & adb
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: ANDROID_HOME is not set or directory does not exist."
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
+
+          test -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" || { echo "ERROR: Missing platforms/android-${ANDROID_COMPILE_SDK}."; exit 1; }
+          test -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "ERROR: Missing build-tools/${ANDROID_BUILD_TOOLS}."; exit 1; }
+
+          if [ -x "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+
+          java -version
+          "$GRADLE_CMD" --version
+          "$SDK_ROOT/platform-tools/adb" version
 
       - name: Build ARM64 & ARMv7 Debug APKs
         env:
           MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
         run: |
           ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
-          gradle assembleArm64Debug assembleArmv7Debug \
+          "$GRADLE_CMD" assembleArm64Debug assembleArmv7Debug \
             -Pnexora.enableNdk="$ENABLE_NDK" \
             --no-daemon
 
       - name: Verify Debug APK flags, ABI isolation & checksums
         run: |
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
           A64="app/build/outputs/apk/arm64/debug/NEXORA-ARM64-Debug.apk"
           A32="app/build/outputs/apk/armv7/debug/NEXORA-ARMv7-Debug.apk"
 
@@ -189,15 +275,46 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Verify Android SDK, Java, Gradle & adb
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: ANDROID_HOME is not set or directory does not exist."
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" >> "$GITHUB_PATH"
+
+          test -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" || { echo "ERROR: Missing platforms/android-${ANDROID_COMPILE_SDK}."; exit 1; }
+          test -d "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "ERROR: Missing build-tools/${ANDROID_BUILD_TOOLS}."; exit 1; }
+
+          if [ -x "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+
+          java -version
+          "$GRADLE_CMD" --version
+          "$SDK_ROOT/platform-tools/adb" version
 
       - name: Decode Release Keystore
         env:
@@ -215,14 +332,14 @@ jobs:
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
           ENABLE_NDK="${{ github.event.inputs.enable_ndk || 'false' }}"
-          gradle assembleArm64Release assembleArmv7Release \
+          "$GRADLE_CMD" assembleArm64Release assembleArmv7Release \
             -Pnexora.enableNdk="$ENABLE_NDK" \
             -Pnexora.requireReleaseSigning=true \
             --no-daemon
 
       - name: Verify Release signing, non-debuggable, ABI isolation & checksums
         run: |
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
           R64="app/build/outputs/apk/arm64/release/NEXORA-ARM64-Release.apk"
           R32="app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Release.apk"
 
@@ -288,14 +405,25 @@ jobs:
           path: android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Release.apk
           if-no-files-found: error
 
+      - name: Check R8 mapping availability
+        id: check-mappings
+        if: always()
+        run: |
+          if [ -f "app/build/outputs/mapping/arm64Release/mapping.txt" ] || [ -f "app/build/outputs/mapping/armv7Release/mapping.txt" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload R8/ProGuard Mapping Files
+        if: steps.check-mappings.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nexora-release-r8-mappings
           path: |
             android-project/app/build/outputs/mapping/arm64Release/mapping.txt
             android-project/app/build/outputs/mapping/armv7Release/mapping.txt
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Upload Release SHA-256 Checksums
         uses: actions/upload-artifact@v4
