@@ -63,6 +63,7 @@ public class ControlEditorCanvasView extends View {
     private boolean snapToGrid = true;
     private boolean showGrid = true;
     private boolean livePreviewMode = false;
+    private boolean portraitPreview = false;
 
     // Viewport transform
     private float zoom = 1.0f;
@@ -256,6 +257,16 @@ public class ControlEditorCanvasView extends View {
         return showGrid;
     }
 
+    public void setPortraitPreview(boolean portraitPreview) {
+        this.portraitPreview = portraitPreview;
+        updateStageRect();
+        invalidate();
+    }
+
+    public boolean isPortraitPreview() {
+        return portraitPreview;
+    }
+
     public void setLivePreviewMode(boolean livePreviewMode) {
         this.livePreviewMode = livePreviewMode;
         previewPressedIds.clear();
@@ -358,7 +369,15 @@ public class ControlEditorCanvasView extends View {
             stageRect.setEmpty();
             return;
         }
-        stageRect.set(0f, 0f, w, h);
+        if (portraitPreview && w > h) {
+            float targetH = h * 0.92f;
+            float targetW = Math.min(w * 0.92f, targetH * (9f / 16f));
+            float left = (w - targetW) / 2f;
+            float top = (h - targetH) / 2f;
+            stageRect.set(left, top, left + targetW, top + targetH);
+        } else {
+            stageRect.set(0f, 0f, w, h);
+        }
     }
 
     private void clampPan() {
@@ -412,14 +431,26 @@ public class ControlEditorCanvasView extends View {
         }
 
         if (layout != null) {
-            // 1. Virtual joystick
+            // 1. Optional legacy virtual joystick
             if (layout.joystickEnabled) {
                 drawJoystick(canvas, w, h);
             }
 
-            // 2. All buttons (selected drawn last so it stays visually on top)
+            // 2. Draw mouse movement trackpads behind buttons
             ControlLayoutManager.ControlButton selectedRef = null;
             for (ControlLayoutManager.ControlButton btn : layout.buttons) {
+                if (!ControlLayoutManager.TYPE_MOUSE_MOVE.equals(btn.type)) continue;
+                if (!btn.visible && livePreviewMode) continue;
+                if (selectedButtonId != null && selectedButtonId.equals(btn.id)) {
+                    selectedRef = btn;
+                    continue;
+                }
+                drawButton(canvas, btn, w, h, false);
+            }
+
+            // 3. Draw keyboard & mouse buttons (selected drawn last on top)
+            for (ControlLayoutManager.ControlButton btn : layout.buttons) {
+                if (ControlLayoutManager.TYPE_MOUSE_MOVE.equals(btn.type)) continue;
                 if (!btn.visible && livePreviewMode) continue;
                 if (selectedButtonId != null && selectedButtonId.equals(btn.id)) {
                     selectedRef = btn;
@@ -555,10 +586,17 @@ public class ControlEditorCanvasView extends View {
     }
 
     private RectF getButtonRect(ControlLayoutManager.ControlButton btn, int w, int h) {
-        float left = btn.x * w;
-        float top = btn.y * h;
-        float bw = Math.max(34f * density, btn.width * w);
-        float bh = Math.max(30f * density, btn.height * h);
+        if (stageRect.isEmpty()) {
+            updateStageRect();
+        }
+        float sx = stageRect.left;
+        float sy = stageRect.top;
+        float sw = Math.max(1f, stageRect.width());
+        float sh = Math.max(1f, stageRect.height());
+        float left = sx + btn.x * sw;
+        float top = sy + btn.y * sh;
+        float bw = Math.max(30f * density, btn.width * sw);
+        float bh = Math.max(28f * density, btn.height * sh);
         tempRect.set(left, top, left + bw, top + bh);
         return tempRect;
     }
@@ -569,9 +607,10 @@ public class ControlEditorCanvasView extends View {
         float cy = r.centerY();
         float corner = Math.min(Math.min(r.width(), r.height()) / 2f, btn.borderRadius * density);
 
+        float globalOp = (layout != null && layout.overlayOpacity > 0f) ? clamp(layout.overlayOpacity, 0.15f, 1f) : 1f;
         float alphaF = livePreviewMode
-                ? btn.opacity
-                : (btn.visible ? Math.max(0.28f, btn.opacity) : 0.30f);
+                ? btn.opacity * globalOp
+                : (btn.visible ? Math.max(0.28f, btn.opacity * globalOp) : 0.25f);
         boolean isPressed = livePreviewMode && previewPressedIds.contains(btn.id);
         boolean isToggled = livePreviewMode && previewToggledIds.contains(btn.id);
         if (isPressed || isToggled) alphaF = 1.0f;
@@ -683,10 +722,16 @@ public class ControlEditorCanvasView extends View {
             canvas.drawLine(cx + s * 0.4f, cy, cx + s, cy, iconPaint);
             canvas.drawLine(cx, cy - s, cx, cy - s * 0.4f, iconPaint);
             canvas.drawLine(cx, cy + s * 0.4f, cx, cy + s, iconPaint);
-        } else if (ControlLayoutManager.TYPE_MOUSE.equals(type)) {
+        } else if (ControlLayoutManager.TYPE_MOUSE.equals(type)
+                || ControlLayoutManager.TYPE_MOUSE_BUTTON.equals(type)) {
             tempRect.set(cx - s * 0.58f, cy - s * 0.8f, cx + s * 0.58f, cy + s * 0.8f);
             canvas.drawRoundRect(tempRect, s * 0.55f, s * 0.55f, iconPaint);
             canvas.drawLine(cx, cy - s * 0.55f, cx, cy - s * 0.1f, iconPaint);
+        } else if (ControlLayoutManager.TYPE_MOUSE_MOVE.equals(type)) {
+            float m = 12f * density;
+            canvas.drawLine(r.left + m, r.centerY(), r.right - m, r.centerY(), iconPaint);
+            canvas.drawLine(r.centerX(), r.top + m, r.centerX(), r.bottom - m, iconPaint);
+            canvas.drawCircle(cx, cy, Math.min(r.width(), r.height()) * 0.16f, iconPaint);
         }
     }
 
@@ -698,7 +743,14 @@ public class ControlEditorCanvasView extends View {
         if (ControlLayoutManager.TYPE_CROUCH.equals(type) || ControlLayoutManager.TYPE_SPRINT.equals(type)) {
             return Color.rgb(34, 22, 58);
         }
-        if (ControlLayoutManager.TYPE_MOUSE.equals(type) || ControlLayoutManager.TYPE_CAMERA.equals(type)) {
+        if (ControlLayoutManager.TYPE_MOUSE_MOVE.equals(type)) {
+            return Color.rgb(14, 34, 52);
+        }
+        if (ControlLayoutManager.TYPE_MOUSE.equals(type)
+                || ControlLayoutManager.TYPE_MOUSE_BUTTON.equals(type)
+                || ControlLayoutManager.TYPE_CAMERA.equals(type)
+                || ControlLayoutManager.TYPE_SCROLL_UP.equals(type)
+                || ControlLayoutManager.TYPE_SCROLL_DOWN.equals(type)) {
             return Color.rgb(16, 36, 48);
         }
         return Color.rgb(19, 24, 46);
@@ -906,8 +958,10 @@ public class ControlEditorCanvasView extends View {
                 if (dragMode == DragMode.MOVE_BUTTON) {
                     ControlLayoutManager.ControlButton b = findButtonById(selectedButtonId);
                     if (b != null) {
-                        float nx = origX + (cx - downCanvasX) / Math.max(1f, w);
-                        float ny = origY + (cy - downCanvasY) / Math.max(1f, h);
+                        float stageW = Math.max(1f, stageRect.width());
+                        float stageH = Math.max(1f, stageRect.height());
+                        float nx = origX + (cx - downCanvasX) / stageW;
+                        float ny = origY + (cy - downCanvasY) / stageH;
                         if (snapToGrid) {
                             nx = snap(nx, GRID_SNAP_STEP);
                             ny = snap(ny, GRID_SNAP_STEP);
@@ -921,14 +975,18 @@ public class ControlEditorCanvasView extends View {
                 } else if (dragMode == DragMode.RESIZE_BUTTON) {
                     ControlLayoutManager.ControlButton b = findButtonById(selectedButtonId);
                     if (b != null) {
-                        float nw = origW + (cx - downCanvasX) / Math.max(1f, w);
-                        float nh = origH + (cy - downCanvasY) / Math.max(1f, h);
+                        float stageW = Math.max(1f, stageRect.width());
+                        float stageH = Math.max(1f, stageRect.height());
+                        float maxW = ControlLayoutManager.TYPE_MOUSE_MOVE.equals(b.type) ? 0.65f : 0.45f;
+                        float maxH = ControlLayoutManager.TYPE_MOUSE_MOVE.equals(b.type) ? 0.65f : 0.45f;
+                        float nw = origW + (cx - downCanvasX) / stageW;
+                        float nh = origH + (cy - downCanvasY) / stageH;
                         if (snapToGrid) {
                             nw = snap(nw, 0.01f);
                             nh = snap(nh, 0.01f);
                         }
-                        b.width = clamp(nw, 0.04f, Math.min(0.45f, 1f - b.x));
-                        b.height = clamp(nh, 0.05f, Math.min(0.45f, 1f - b.y));
+                        b.width = clamp(nw, 0.04f, Math.min(maxW, 1f - b.x));
+                        b.height = clamp(nh, 0.05f, Math.min(maxH, 1f - b.y));
                         didMutateDuringDrag = true;
                         if (listener != null) listener.onLayoutMutated(true);
                         invalidate();

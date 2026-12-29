@@ -68,18 +68,15 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
     private static final float TABLET_BREAKPOINT_DP = 720f;
 
     private static final String[][] PALETTE_ITEMS = new String[][]{
-            {ControlLayoutManager.TYPE_JOYSTICK, "Joystick"},
-            {ControlLayoutManager.TYPE_BUTTON, "Button"},
-            {ControlLayoutManager.TYPE_DPAD, "D-Pad"},
-            {ControlLayoutManager.TYPE_MOUSE, "Mouse"},
-            {ControlLayoutManager.TYPE_CAMERA, "Camera"},
-            {ControlLayoutManager.TYPE_AIM, "Aim"},
-            {ControlLayoutManager.TYPE_FIRE, "Fire"},
-            {ControlLayoutManager.TYPE_JUMP, "Jump"},
-            {ControlLayoutManager.TYPE_CROUCH, "Crouch"},
-            {ControlLayoutManager.TYPE_SPRINT, "Sprint"},
-            {ControlLayoutManager.TYPE_RELOAD, "Reload"},
-            {ControlLayoutManager.TYPE_CUSTOM, "Custom"}
+            {ControlLayoutManager.TYPE_KEY, "Key"},
+            {ControlLayoutManager.TYPE_MOUSE_BUTTON, "Mouse Btn"},
+            {ControlLayoutManager.TYPE_MOUSE_MOVE, "Mouse Move"},
+            {ControlLayoutManager.TYPE_SCROLL_UP, "Scroll +"},
+            {ControlLayoutManager.TYPE_SCROLL_DOWN, "Scroll -"},
+            {ControlLayoutManager.TYPE_CROUCH, "Toggle Key"},
+            {ControlLayoutManager.TYPE_JUMP, "Space"},
+            {ControlLayoutManager.TYPE_CAMERA, "F5 Cam"},
+            {ControlLayoutManager.TYPE_JOYSTICK, "Stick (Legacy)"}
     };
 
     private ControlLayoutManager layoutManager;
@@ -404,13 +401,36 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
             canvasView.setLayout(workingLayout);
             canvasView.selectJoystick();
             markDirty();
-            showToast("Virtual Joystick enabled");
+            showToast("Legacy Virtual Joystick enabled");
+            return;
+        }
+        if (ControlLayoutManager.TYPE_KEY.equals(type)) {
+            showBindingPicker("Add PC Keyboard Key", GlfwKeyCodes.PC_KEY_ONLY_OPTIONS, "KEY_F", picked ->
+                    createAndSelectControl(ControlLayoutManager.TYPE_KEY, GlfwKeyCodes.shortDisplayLabel(picked), picked, "", 0.072f, 0.120f, 10f, false)
+            );
+            return;
+        }
+        if (ControlLayoutManager.TYPE_MOUSE_BUTTON.equals(type)) {
+            showBindingPicker("Add Mouse Button / Scroll", GlfwKeyCodes.MOUSE_BINDING_OPTIONS, "MOUSE_LEFT", picked -> {
+                if ("MOUSE_MOVE".equals(picked)) {
+                    createAndSelectControl(ControlLayoutManager.TYPE_MOUSE_MOVE, "MOUSE", "MOUSE_MOVE", "RIGHT_STICK", 0.24f, 0.42f, 14f, false);
+                } else {
+                    String btnType = "MOUSE_LEFT".equals(picked) ? ControlLayoutManager.TYPE_FIRE
+                            : ("MOUSE_RIGHT".equals(picked) ? ControlLayoutManager.TYPE_AIM
+                            : ("MOUSE_SCROLL_UP".equals(picked) ? ControlLayoutManager.TYPE_SCROLL_UP
+                            : ("MOUSE_SCROLL_DOWN".equals(picked) ? ControlLayoutManager.TYPE_SCROLL_DOWN
+                            : ControlLayoutManager.TYPE_MOUSE_BUTTON)));
+                    createAndSelectControl(btnType, GlfwKeyCodes.shortDisplayLabel(picked), picked, "", 0.095f, 0.135f, 14f, false);
+                }
+            });
+            return;
+        }
+        if (ControlLayoutManager.TYPE_MOUSE_MOVE.equals(type)) {
+            createAndSelectControl(ControlLayoutManager.TYPE_MOUSE_MOVE, "MOUSE", "MOUSE_MOVE", "RIGHT_STICK", 0.25f, 0.44f, 14f, false);
             return;
         }
 
-        pushUndoSnapshot();
         int n = workingLayout.buttons.size() + 1;
-        String id = "btn_" + type + "_" + (System.currentTimeMillis() % 100000) + "_" + n;
         String label = "BTN";
         String binding = "KEY_SPACE";
         String gpBinding = "";
@@ -420,95 +440,72 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
         boolean toggle = false;
 
         switch (type) {
-            case ControlLayoutManager.TYPE_DPAD:
-                label = "D-PAD";
-                binding = "KEY_W";
-                gpBinding = "DPAD_UP";
-                bw = 0.14f;
-                bh = 0.22f;
-                rad = 22f;
+            case ControlLayoutManager.TYPE_SCROLL_UP:
+                label = "S+";
+                binding = "MOUSE_SCROLL_UP";
+                bw = 0.072f;
+                bh = 0.105f;
+                rad = 10f;
                 break;
-            case ControlLayoutManager.TYPE_MOUSE:
-                label = "MOUSE";
-                binding = "MOUSE_LEFT";
-                bw = 0.11f;
-                bh = 0.15f;
-                rad = 16f;
+            case ControlLayoutManager.TYPE_SCROLL_DOWN:
+                label = "S-";
+                binding = "MOUSE_SCROLL_DOWN";
+                bw = 0.072f;
+                bh = 0.105f;
+                rad = 10f;
                 break;
             case ControlLayoutManager.TYPE_CAMERA:
-                label = "CAM";
+                label = "F5";
                 binding = "KEY_F5";
-                bw = 0.11f;
-                bh = 0.14f;
-                rad = 16f;
-                break;
-            case ControlLayoutManager.TYPE_AIM:
-                label = "AIM";
-                binding = "MOUSE_RIGHT";
-                gpBinding = "BUTTON_L2";
-                bw = 0.11f;
-                bh = 0.15f;
-                rad = 24f;
-                break;
-            case ControlLayoutManager.TYPE_FIRE:
-                label = "FIRE";
-                binding = "MOUSE_LEFT";
-                gpBinding = "BUTTON_R2";
-                bw = 0.12f;
-                bh = 0.16f;
-                rad = 26f;
+                bw = 0.072f;
+                bh = 0.110f;
+                rad = 10f;
                 break;
             case ControlLayoutManager.TYPE_JUMP:
-                label = "JUMP";
+                label = "SPACE";
                 binding = "KEY_SPACE";
                 gpBinding = "BUTTON_A";
-                bw = 0.11f;
-                bh = 0.15f;
-                rad = 20f;
+                bw = 0.125f;
+                bh = 0.145f;
+                rad = 14f;
                 break;
             case ControlLayoutManager.TYPE_CROUCH:
-                label = "CROUCH";
+                label = "SHIFT";
                 binding = "KEY_LEFT_SHIFT";
                 gpBinding = "BUTTON_THUMBR";
-                bw = 0.10f;
-                bh = 0.14f;
-                rad = 16f;
+                bw = 0.088f;
+                bh = 0.115f;
+                rad = 12f;
                 toggle = true;
-                break;
-            case ControlLayoutManager.TYPE_SPRINT:
-                label = "SPRINT";
-                binding = "KEY_LEFT_CONTROL";
-                gpBinding = "BUTTON_THUMBL";
-                bw = 0.10f;
-                bh = 0.13f;
-                rad = 16f;
-                toggle = true;
-                break;
-            case ControlLayoutManager.TYPE_RELOAD:
-                label = "RELOAD";
-                binding = "KEY_R";
-                gpBinding = "BUTTON_X";
-                bw = 0.10f;
-                bh = 0.13f;
-                rad = 16f;
-                break;
-            case ControlLayoutManager.TYPE_CUSTOM:
-                label = "KEY " + n;
-                binding = "KEY_G";
                 break;
             default:
-                label = "BTN " + n;
+                label = "KEY " + n;
                 binding = "KEY_E";
                 break;
         }
+        createAndSelectControl(type, label, binding, gpBinding, bw, bh, rad, toggle);
+    }
 
-        // Subtle stagger near screen center so newly added buttons don't stack invisibly
+    private void createAndSelectControl(
+            String type,
+            String label,
+            String binding,
+            String gpBinding,
+            float bw,
+            float bh,
+            float rad,
+            boolean toggle
+    ) {
+        pushUndoSnapshot();
+        int n = workingLayout.buttons.size() + 1;
+        String id = "btn_" + type + "_" + (System.currentTimeMillis() % 100000) + "_" + n;
         float offset = ((n % 5) - 2) * 0.025f;
-        float x = clamp(0.45f + offset, 0.05f, 0.90f - bw);
-        float y = clamp(0.42f + offset, 0.14f, 0.88f - bh);
+        float x = clamp(0.45f + offset, 0.04f, Math.max(0.04f, 0.94f - bw));
+        float y = clamp(0.40f + offset, 0.12f, Math.max(0.12f, 0.90f - bh));
+        float opacity = ControlLayoutManager.TYPE_MOUSE_MOVE.equals(type) ? 0.42f : 0.78f;
 
         ControlLayoutManager.ControlButton added = ControlLayoutManager.makeBtn(
-                id, label, binding, gpBinding, type, x, y, bw, bh, 0.82f, rad, toggle
+                id, label, binding, gpBinding, type, x, y, bw, bh, opacity, rad, toggle
         );
         workingLayout.buttons.add(added);
         canvasView.setLayout(workingLayout);
@@ -661,15 +658,16 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
 
     private void showPresetsDialog() {
         final String[] labels = new String[]{
-                "NEXORA Default (Minecraft)",
-                "PvP Compact (Combat & Slots)",
-                "Builder / Creative (Fly & Pick)",
-                "Tablet Wide (Ergonomic)"
+                "Default PC (Full WASD + 1–9 + Mouse Pad)",
+                "Survival (Default PC + Chat T)",
+                "Creative (Fly, Pick Block MMB, 1–9)",
+                "PvP (Oversized LMB/RMB/Space, Fast Reach)",
+                "Minimal (Clean Essential PC Keys)",
+                "Custom (Editable PC Template)"
         };
-        final String[] ids = new String[]{"default", "pvp", "builder", "tablet"};
         new AlertDialog.Builder(this)
-                .setTitle("Apply Layout Preset")
-                .setItems(labels, (d, which) -> applyPreset(ids[which], labels[which]))
+                .setTitle("Apply PC Control Preset")
+                .setItems(labels, (d, which) -> applyPreset(ControlLayoutManager.PRESET_IDS[which], ControlLayoutManager.PRESET_LABELS[which]))
                 .show();
     }
 
@@ -964,13 +962,15 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
         );
 
         // Width & Height
-        int[] wh = addSlider("Width", 4, 45, Math.round(btn.width * 100f), "%", v -> {
-            btn.width = clamp(v / 100f, 0.04f, Math.min(0.45f, 1f - btn.x));
+        int maxW = ControlLayoutManager.TYPE_MOUSE_MOVE.equals(btn.type) ? 65 : 45;
+        int maxH = ControlLayoutManager.TYPE_MOUSE_MOVE.equals(btn.type) ? 65 : 45;
+        int[] wh = addSlider("Width", 4, maxW, Math.round(btn.width * 100f), "%", v -> {
+            btn.width = clamp(v / 100f, 0.04f, Math.min(maxW / 100f, 1f - btn.x));
             markDirty();
             canvasView.invalidate();
         }, (s, tv) -> { seekWidth = s; valWidth = tv; });
-        int[] hh = addSlider("Height", 5, 45, Math.round(btn.height * 100f), "%", v -> {
-            btn.height = clamp(v / 100f, 0.05f, Math.min(0.45f, 1f - btn.y));
+        int[] hh = addSlider("Height", 5, maxH, Math.round(btn.height * 100f), "%", v -> {
+            btn.height = clamp(v / 100f, 0.05f, Math.min(maxH / 100f, 1f - btn.y));
             markDirty();
             canvasView.invalidate();
         }, (s, tv) -> { seekHeight = s; valHeight = tv; });
@@ -1090,13 +1090,37 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
 
     private void buildGlobalProperties() {
         TextView hint = new TextView(this);
-        hint.setText("Tap any button or joystick on the canvas to edit its label, bindings, size, opacity, rotation, and mode.");
+        hint.setText("PojavLauncher-style PC keyboard & mouse editor. Tap any key or Mouse Pad to edit binding, size, opacity, rotation, or toggle mode.");
         hint.setTextColor(ContextCompat.getColor(this, R.color.nexora_text_secondary));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         hint.setPadding(0, 0, 0, dp(10));
         propertiesBody.addView(hint);
 
-        addSwitch("Virtual Joystick (WASD)", workingLayout.joystickEnabled, checked -> {
+        addSwitch("Overlay Visible in Gameplay", workingLayout.controlsVisible, checked -> {
+            pushUndoSnapshot();
+            workingLayout.controlsVisible = checked;
+            markDirty();
+            canvasView.invalidate();
+        });
+
+        addSwitch("Mouse Captured by Default", workingLayout.mouseCaptureDefault, checked -> {
+            pushUndoSnapshot();
+            workingLayout.mouseCaptureDefault = checked;
+            markDirty();
+        });
+
+        addSwitch("Portrait Stage Preview", canvasView.isPortraitPreview(), checked -> {
+            canvasView.setPortraitPreview(checked);
+            showToast(checked ? "Previewing Portrait Layout" : "Previewing Landscape Layout");
+        });
+
+        addSlider("Global Overlay Opacity", 15, 100, Math.round(workingLayout.overlayOpacity * 100f), "%", v -> {
+            workingLayout.overlayOpacity = clamp(v / 100f, 0.15f, 1.0f);
+            markDirty();
+            canvasView.invalidate();
+        }, null);
+
+        addSwitch("Legacy Virtual Joystick (MCPE)", workingLayout.joystickEnabled, checked -> {
             pushUndoSnapshot();
             workingLayout.joystickEnabled = checked;
             canvasView.setLayout(workingLayout);
@@ -1105,18 +1129,24 @@ public class ControlEditorActivity extends AppCompatActivity implements ControlE
 
         buildGlobalSensitivityAndSpacing();
 
-        addFieldCaption("Quick Layout Presets");
+        addFieldCaption("Quick PC Control Presets");
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.addView(makeSmallActionBtn("Default", false, () -> applyPreset("default", "Default")), weightLp(1, 0));
-        row1.addView(makeSmallActionBtn("PvP", false, () -> applyPreset("pvp", "PvP Compact")), weightLp(1, dp(5)));
+        row1.addView(makeSmallActionBtn("Default PC", false, () -> applyPreset(ControlLayoutManager.PRESET_DEFAULT_PC, "Default PC")), weightLp(1, 0));
+        row1.addView(makeSmallActionBtn("Survival", false, () -> applyPreset(ControlLayoutManager.PRESET_SURVIVAL, "Survival")), weightLp(1, dp(5)));
         propertiesBody.addView(row1, marginBottomLp(dp(5)));
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(makeSmallActionBtn("Builder", false, () -> applyPreset("builder", "Builder")), weightLp(1, 0));
-        row2.addView(makeSmallActionBtn("Tablet", false, () -> applyPreset("tablet", "Tablet Wide")), weightLp(1, dp(5)));
-        propertiesBody.addView(row2, marginBottomLp(dp(8)));
+        row2.addView(makeSmallActionBtn("Creative", false, () -> applyPreset(ControlLayoutManager.PRESET_CREATIVE, "Creative")), weightLp(1, 0));
+        row2.addView(makeSmallActionBtn("PvP", false, () -> applyPreset(ControlLayoutManager.PRESET_PVP, "PvP")), weightLp(1, dp(5)));
+        propertiesBody.addView(row2, marginBottomLp(dp(5)));
+
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.addView(makeSmallActionBtn("Minimal", false, () -> applyPreset(ControlLayoutManager.PRESET_MINIMAL, "Minimal")), weightLp(1, 0));
+        row3.addView(makeSmallActionBtn("Custom", false, () -> applyPreset(ControlLayoutManager.PRESET_CUSTOM, "Custom")), weightLp(1, dp(5)));
+        propertiesBody.addView(row3, marginBottomLp(dp(8)));
 
         TextView btnExport = makeSmallActionBtn("Export / Import JSON", false, this::showJsonMenuDialog);
         propertiesBody.addView(btnExport, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));

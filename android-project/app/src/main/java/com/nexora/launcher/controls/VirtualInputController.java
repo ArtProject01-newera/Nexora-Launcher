@@ -1,19 +1,23 @@
 package com.nexora.launcher.controls;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Dispatches real virtual joystick, keyboard, mouse move/click, scroll wheel, and text
- * input events into the LWJGL3/GLFW NativeInputSink.
+ * Dispatches PojavLauncher-style PC virtual keyboard, virtual mouse movement/click/scroll,
+ * physical keyboard, and physical gamepad events into the LWJGL3/GLFW NativeInputSink.
  *
  * Guarantees:
- * - State-diffed joystick WASD dispatch (no repeated spam or stuck movement keys).
- * - Toggle state support for Sneak and Sprint.
- * - Sensitivity & invert-Y scaling for look/cursor deltas.
- * - releaseAll() clears every held key/mouse button on pause/focus loss.
+ * - Source-tracked (ref-counted) key & mouse button ownership so simultaneous multi-touch
+ *   buttons and physical gamepad inputs never prematurely release each other or emit duplicates.
+ * - Explicit mouse capture vs virtual cursor release state with clamped cursor coordinates.
+ * - Toggle state support for modifiers like Shift/Ctrl.
+ * - Sensitivity & invert-Y scaling for camera look and mouse cursor deltas.
+ * - releaseAll() clears every held key, mouse button, and toggle state across all sources.
  */
 public class VirtualInputController {
 
@@ -25,25 +29,43 @@ public class VirtualInputController {
         void onMouseScroll(float xOffset, float yOffset);
     }
 
+    public interface CaptureStateListener {
+        void onMouseCaptureChanged(boolean captured, boolean virtualCursorVisible);
+    }
+
+    public static final String SOURCE_DIRECT = "direct";
+    public static final String SOURCE_JOYSTICK = "joystick";
+    public static final String SOURCE_GAMEPAD = "gamepad";
+    public static final String SOURCE_HARDWARE_KB = "hw_kb";
+
     private static final float JOYSTICK_DEADZONE = 0.25f;
 
     private NativeInputSink sink;
+    private CaptureStateListener captureListener;
     private float mouseSensitivity = 1.0f;
     private float scrollSensitivity = 1.0f;
     private boolean invertY = false;
-    private boolean virtualMouseVisible = false;
 
-    private final Set<Integer> activeKeys = new HashSet<>();
-    private final Set<Integer> activeMouseButtons = new HashSet<>();
+    private boolean mouseCaptured = true;
+    private boolean virtualMouseVisible = false;
+    private float cursorX = 0.5f;
+    private float cursorY = 0.5f;
+
+    private final Map<Integer, Set<String>> keySources = new HashMap<>();
+    private final Map<Integer, Set<String>> mouseButtonSources = new HashMap<>();
     private final Map<String, Boolean> toggleStates = new HashMap<>();
 
     public void attachSink(NativeInputSink sink) {
         this.sink = sink;
     }
 
+    public void setCaptureStateListener(CaptureStateListener listener) {
+        this.captureListener = listener;
+    }
+
     public void applySensitivity(float mouseSensitivity, float scrollSensitivity, boolean invertY) {
-        this.mouseSensitivity = Math.max(0.2f, Math.min(3.0f, mouseSensitivity));
-        this.scrollSensitivity = Math.max(0.2f, Math.min(3.0f, scrollSensitivity));
+        this.mouseSensitivity = clamp(mouseSensitivity, 0.2f, 3.0f);
+        this.scrollSensitivity = clamp(scrollSensitivity, 0.2f, 3.0f);
         this.invertY = invertY;
     }
 
@@ -51,29 +73,48 @@ public class VirtualInputController {
         return Boolean.TRUE.equals(toggleStates.get(id));
     }
 
+    public boolean isKeyHeld(int glfwKeyCode) {
+        Set<String> sources = keySources.get(glfwKeyCode);
+        return sources != null && !sources.isEmpty();
+    }
+
+    public boolean isMouseButtonHeld(int button) {
+        Set<String> sources = mouseButtonSources.get(button);
+        return sources != null && !sources.isEmpty();
+    }
+
     public void dispatchButtonTouch(ControlLayoutManager.ControlButton button, boolean down) {
         if (button == null || button.binding == null) return;
+        if (ControlLayoutManager.TYPE_MOUSE_MOVE.equals(button.type) || "MOUSE_MOVE".equals(button.binding)) {
+            return;
+        }
+        String sourceId = "btn:" + (button.id != null ? button.id : button.binding);
         if (button.toggleable) {
             if (!down) return;
             boolean next = !isToggleActive(button.id);
             toggleStates.put(button.id, next);
-            dispatchBinding(button.binding, next);
+            dispatchBinding(sourceId, button.binding, next);
         } else {
-            dispatchBinding(button.binding, down);
+            dispatchBinding(sourceId, button.binding, down);
         }
     }
 
     public void dispatchBinding(String binding, boolean pressed) {
+        dispatchBinding(SOURCE_DIRECT, binding, pressed);
+    }
+
+    public void dispatchBinding(String sourceId, String binding, boolean pressed) {
         if (binding == null) return;
+        String src = (sourceId == null || sourceId.isEmpty()) ? SOURCE_DIRECT : sourceId;
         switch (binding) {
             case "MOUSE_LEFT":
-                sendMouseButton(GlfwKeyCodes.MOUSE_BUTTON_LEFT, pressed);
+                pressMouseButton(src, GlfwKeyCodes.MOUSE_BUTTON_LEFT, pressed);
                 break;
             case "MOUSE_RIGHT":
-                sendMouseButton(GlfwKeyCodes.MOUSE_BUTTON_RIGHT, pressed);
+                pressMouseButton(src, GlfwKeyCodes.MOUSE_BUTTON_RIGHT, pressed);
                 break;
             case "MOUSE_MIDDLE":
-                sendMouseButton(GlfwKeyCodes.MOUSE_BUTTON_MIDDLE, pressed);
+                pressMouseButton(src, GlfwKeyCodes.MOUSE_BUTTON_MIDDLE, pressed);
                 break;
             case "MOUSE_SCROLL_UP":
                 if (pressed) scrollWheel(0f, 1.0f);
@@ -81,10 +122,13 @@ public class VirtualInputController {
             case "MOUSE_SCROLL_DOWN":
                 if (pressed) scrollWheel(0f, -1.0f);
                 break;
+            case "MOUSE_MOVE":
+                // Handled by continuous touch delta events on the trackpad surface
+                break;
             default:
                 int key = GlfwKeyCodes.resolveKeyBinding(binding);
                 if (key != GlfwKeyCodes.KEY_UNKNOWN) {
-                    sendKey(key, pressed);
+                    pressKey(src, key, pressed);
                 }
                 break;
         }
@@ -96,14 +140,18 @@ public class VirtualInputController {
         boolean left = nx < -JOYSTICK_DEADZONE;
         boolean right = nx > JOYSTICK_DEADZONE;
 
-        sendKey(GlfwKeyCodes.KEY_W, forward);
-        sendKey(GlfwKeyCodes.KEY_S, backward);
-        sendKey(GlfwKeyCodes.KEY_A, left);
-        sendKey(GlfwKeyCodes.KEY_D, right);
+        pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_W, forward);
+        pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_S, backward);
+        pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_A, left);
+        pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_D, right);
     }
 
     public void sendRawKey(int glfwKeyCode, boolean pressed) {
-        sendKey(glfwKeyCode, pressed);
+        pressKey(SOURCE_DIRECT, glfwKeyCode, pressed);
+    }
+
+    public void sendRawKey(String sourceId, int glfwKeyCode, boolean pressed) {
+        pressKey(sourceId, glfwKeyCode, pressed);
     }
 
     public void sendText(CharSequence text) {
@@ -116,10 +164,38 @@ public class VirtualInputController {
     }
 
     public void movePointer(float dx, float dy) {
-        if (sink == null) return;
         float scaledDx = dx * mouseSensitivity;
         float scaledDy = dy * mouseSensitivity * (invertY ? -1.0f : 1.0f);
-        sink.onMouseDelta(scaledDx, scaledDy);
+        if (sink != null) {
+            sink.onMouseDelta(scaledDx, scaledDy);
+        }
+    }
+
+    public void moveCamera(float dx, float dy) {
+        movePointer(dx, dy);
+    }
+
+    public void moveVirtualCursor(float dx, float dy, float stageWidth, float stageHeight) {
+        float scaledDx = dx * mouseSensitivity;
+        float scaledDy = dy * mouseSensitivity * (invertY ? -1.0f : 1.0f);
+        cursorX = clamp(cursorX + scaledDx / Math.max(1f, stageWidth), 0f, 1f);
+        cursorY = clamp(cursorY + scaledDy / Math.max(1f, stageHeight), 0f, 1f);
+        if (sink != null) {
+            sink.onMouseDelta(scaledDx, scaledDy);
+        }
+    }
+
+    public float getCursorX() {
+        return cursorX;
+    }
+
+    public float getCursorY() {
+        return cursorY;
+    }
+
+    public void setCursorPosition(float normX, float normY) {
+        this.cursorX = clamp(normX, 0f, 1f);
+        this.cursorY = clamp(normY, 0f, 1f);
     }
 
     public void scrollWheel(float xOffset, float yOffset) {
@@ -128,37 +204,117 @@ public class VirtualInputController {
     }
 
     public void sendKey(int glfwKeyCode, boolean pressed) {
+        pressKey(SOURCE_DIRECT, glfwKeyCode, pressed);
+    }
+
+    public void pressKey(String sourceId, int glfwKeyCode, boolean pressed) {
+        if (glfwKeyCode == GlfwKeyCodes.KEY_UNKNOWN) return;
+        String src = (sourceId == null || sourceId.isEmpty()) ? SOURCE_DIRECT : sourceId;
+        Set<String> sources = keySources.get(glfwKeyCode);
         if (pressed) {
-            if (!activeKeys.add(glfwKeyCode)) return;
+            boolean wasHeld = sources != null && !sources.isEmpty();
+            if (sources == null) {
+                sources = new HashSet<>();
+                keySources.put(glfwKeyCode, sources);
+            }
+            sources.add(src);
+            if (!wasHeld && sink != null) {
+                sink.onKeyEvent(glfwKeyCode, true);
+            }
         } else {
-            if (!activeKeys.remove(glfwKeyCode)) return;
-        }
-        if (sink != null) {
-            sink.onKeyEvent(glfwKeyCode, pressed);
+            if (sources == null || !sources.remove(src)) return;
+            if (sources.isEmpty()) {
+                keySources.remove(glfwKeyCode);
+                if (sink != null) {
+                    sink.onKeyEvent(glfwKeyCode, false);
+                }
+            }
         }
     }
 
     public void sendMouseButton(int button, boolean pressed) {
+        pressMouseButton(SOURCE_DIRECT, button, pressed);
+    }
+
+    public void pressMouseButton(String sourceId, int button, boolean pressed) {
+        if (button < 0) return;
+        String src = (sourceId == null || sourceId.isEmpty()) ? SOURCE_DIRECT : sourceId;
+        Set<String> sources = mouseButtonSources.get(button);
         if (pressed) {
-            if (!activeMouseButtons.add(button)) return;
+            boolean wasHeld = sources != null && !sources.isEmpty();
+            if (sources == null) {
+                sources = new HashSet<>();
+                mouseButtonSources.put(button, sources);
+            }
+            sources.add(src);
+            if (!wasHeld && sink != null) {
+                sink.onMouseButton(button, true);
+            }
         } else {
-            if (!activeMouseButtons.remove(button)) return;
+            if (sources == null || !sources.remove(src)) return;
+            if (sources.isEmpty()) {
+                mouseButtonSources.remove(button);
+                if (sink != null) {
+                    sink.onMouseButton(button, false);
+                }
+            }
         }
-        if (sink != null) {
-            sink.onMouseButton(button, pressed);
+    }
+
+    public void releaseSource(String sourceId) {
+        if (sourceId == null || sourceId.isEmpty()) return;
+        List<Integer> keysToRelease = new ArrayList<>();
+        for (Map.Entry<Integer, Set<String>> entry : keySources.entrySet()) {
+            if (entry.getValue().contains(sourceId)) {
+                keysToRelease.add(entry.getKey());
+            }
+        }
+        for (int key : keysToRelease) {
+            pressKey(sourceId, key, false);
+        }
+        List<Integer> mouseToRelease = new ArrayList<>();
+        for (Map.Entry<Integer, Set<String>> entry : mouseButtonSources.entrySet()) {
+            if (entry.getValue().contains(sourceId)) {
+                mouseToRelease.add(entry.getKey());
+            }
+        }
+        for (int btn : mouseToRelease) {
+            pressMouseButton(sourceId, btn, false);
         }
     }
 
     public void releaseAll() {
-        Set<Integer> keysCopy = new HashSet<>(activeKeys);
-        for (int k : keysCopy) {
-            sendKey(k, false);
+        List<Integer> keysCopy = new ArrayList<>(keySources.keySet());
+        keySources.clear();
+        if (sink != null) {
+            for (int k : keysCopy) {
+                sink.onKeyEvent(k, false);
+            }
         }
-        Set<Integer> mouseCopy = new HashSet<>(activeMouseButtons);
-        for (int b : mouseCopy) {
-            sendMouseButton(b, false);
+        List<Integer> mouseCopy = new ArrayList<>(mouseButtonSources.keySet());
+        mouseButtonSources.clear();
+        if (sink != null) {
+            for (int b : mouseCopy) {
+                sink.onMouseButton(b, false);
+            }
         }
         toggleStates.clear();
+    }
+
+    public boolean isMouseCaptured() {
+        return mouseCaptured;
+    }
+
+    public void setMouseCaptured(boolean captured) {
+        this.mouseCaptured = captured;
+        this.virtualMouseVisible = !captured;
+        if (captureListener != null) {
+            captureListener.onMouseCaptureChanged(mouseCaptured, virtualMouseVisible);
+        }
+    }
+
+    public void toggleMouseCapture() {
+        setMouseCaptured(!mouseCaptured);
     }
 
     public boolean isVirtualMouseVisible() {
@@ -166,6 +322,11 @@ public class VirtualInputController {
     }
 
     public void toggleVirtualMouse() {
-        virtualMouseVisible = !virtualMouseVisible;
+        setMouseCaptured(virtualMouseVisible);
+    }
+
+    private static float clamp(float value, float min, float max) {
+        if (Float.isNaN(value) || Float.isInfinite(value)) return min;
+        return Math.max(min, Math.min(max, value));
     }
 }

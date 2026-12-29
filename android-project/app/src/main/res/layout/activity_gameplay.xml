@@ -12,13 +12,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Editable touch controls, virtual joystick, free-look, scroll & virtual cursor -->
+    <!-- PojavLauncher-style virtual PC keyboard, mouse buttons, mouse pad & virtual cursor -->
     <com.nexora.launcher.controls.GameplayOverlayView
         android:id="@+id/gameplay_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Hidden text input sink capturing real Android virtual keyboard characters -->
+    <!-- Hidden text input sink capturing real Android IME characters -->
     <EditText
         android:id="@+id/virtual_keyboard_input"
         android:layout_width="1dp"
@@ -29,96 +29,164 @@
         android:singleLine="true" />
 
     <!-- Compact top utility bar -->
-    <LinearLayout
+    <HorizontalScrollView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_margin="10dp"
-        android:background="@drawable/bg_log_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="4dp">
+        android:layout_margin="8dp"
+        android:scrollbars="none">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_toggle_keyboard"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="KB"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="11sp"
-            app:strokeColor="@color/nexora_border" />
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_log_surface"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="4dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_toggle_mouse"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="MOUSE"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="11sp"
-            app:strokeColor="@color/nexora_border" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_toggle_keyboard"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="KB"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_edit_layout"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="EDIT"
-            android:textColor="@color/nexora_accent"
-            android:textSize="11sp"
-            app:strokeColor="@color/nexora_border" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_toggle_mouse"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="MOUSE"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_exit_gameplay"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="EXIT"
-            android:textColor="@color/nexora_warning"
-            android:textSize="11sp"
-            app:strokeColor="@color/nexora_border" />
-    </LinearLayout>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_toggle_overlay"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="HIDE"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
 
-    <!-- Sensitivity & Save panel shown only in Edit Mode -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_quick_controls"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="CFG"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_edit_layout"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="EDIT"
+                android:textColor="@color/nexora_accent"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_exit_gameplay"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="EXIT"
+                android:textColor="@color/nexora_warning"
+                android:textSize="10.5sp"
+                app:strokeColor="@color/nexora_border" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- Quick PC controls panel (Preset, Opacity, Mouse/Scroll Sensitivity, Invert Y) -->
     <LinearLayout
         android:id="@+id/panel_edit_sensitivity"
-        android:layout_width="280dp"
+        android:layout_width="290dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="56dp"
+        android:layout_marginTop="52dp"
         android:background="@drawable/bg_log_surface"
         android:orientation="vertical"
         android:padding="12dp"
         android:visibility="gone">
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_quick_preset"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginBottom="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Preset: Default PC"
+            android:textColor="@color/nexora_accent_glow"
+            android:textSize="11sp"
+            app:strokeColor="@color/nexora_border" />
+
+        <TextView
+            android:id="@+id/txt_overlay_opacity"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="Overlay opacity: 100%"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11sp" />
+
+        <SeekBar
+            android:id="@+id/seek_overlay_opacity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="100"
+            android:progress="100" />
+
         <TextView
             android:id="@+id/txt_sens_mouse"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:fontFamily="monospace"
             android:text="Mouse sensitivity: 1.0x"
             android:textColor="@color/nexora_text_primary"
@@ -135,7 +203,7 @@
             android:id="@+id/txt_sens_scroll"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
             android:fontFamily="monospace"
             android:text="Scroll sensitivity: 1.0x"
             android:textColor="@color/nexora_text_primary"
@@ -148,30 +216,39 @@
             android:max="30"
             android:progress="10" />
 
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_invert_y"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Invert Y Axis"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="11.5sp" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_save_layout"
             android:layout_width="match_parent"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginTop="8dp"
             android:backgroundTint="@color/nexora_accent"
             android:text="Save Layout"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Honest live input readout when native engine surface is not yet attached -->
+    <!-- Live GLFW input readout when native engine surface is not yet attached -->
     <TextView
         android:id="@+id/txt_input_telemetry"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_marginStart="12dp"
-        android:layout_marginTop="52dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginTop="48dp"
         android:background="@drawable/bg_log_surface"
         android:fontFamily="monospace"
-        android:padding="8dp"
-        android:text="Input sink ready — awaiting native LWJGL surface"
+        android:padding="7dp"
+        android:text="PC Input Ready [CAP] — awaiting LWJGL surface"
         android:textColor="@color/nexora_text_secondary"
         android:textSize="10sp" />
 

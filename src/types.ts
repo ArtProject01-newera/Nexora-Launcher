@@ -104,6 +104,7 @@ export interface ControlButtonConfig {
   id: string;
   label: string;
   binding: string;
+  type?: string;
   x: number;
   y: number;
   width: number;

@@ -54,7 +54,7 @@
                 android:fontFamily="sans-serif-black"
                 android:letterSpacing="0.06"
                 android:maxLines="1"
-                android:text="GAMEPAD EDITOR"
+                android:text="PC CONTROL EDITOR"
                 android:textColor="@color/nexora_text_primary"
                 android:textSize="13sp" />
 

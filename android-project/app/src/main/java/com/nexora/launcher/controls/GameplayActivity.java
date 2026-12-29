@@ -21,6 +21,7 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.nexora.launcher.NexoraApplication;
@@ -33,23 +34,32 @@ import com.nexora.launcher.runtime.GameSurfaceLifecycleController;
 import java.util.Locale;
 
 /**
- * Dedicated landscape, immersive fullscreen gameplay & control editor Activity.
- * Dispatches real GLFW keyboard, char, mouse button, mouse delta, and scroll events
- * to NativeInputSink and persists customized layouts into nexora_controls.json.
+ * Fullscreen (landscape & portrait) gameplay Activity using PojavLauncher-style PC
+ * keyboard & mouse simulation. Dispatches real GLFW keyboard, char, mouse button,
+ * mouse delta, and scroll events to NativeInputSink and retains isolated physical
+ * gamepad support (PlayStation, Xbox, Bluetooth, USB) and hardware keyboard input.
  */
 public class GameplayActivity extends AppCompatActivity {
+
+    private static final String SOURCE_GAMEPAD_HAT = "gamepad_hat";
+    private static final String SOURCE_GAMEPAD_TRIGGER = "gamepad_trigger";
 
     private ControlLayoutManager layoutManager;
     private ControlLayoutManager.ControlLayout layout;
     private VirtualInputController inputController;
     private GameplayOverlayView overlayView;
     private EditText virtualKeyboardInput;
-    private LinearLayout editPanel;
+    private LinearLayout quickPanel;
     private TextView txtTelemetry;
+    private MaterialButton btnMouse;
+    private MaterialButton btnToggleOverlay;
+    private MaterialButton btnQuickPreset;
     private MaterialButton btnEdit;
 
-    private boolean editMode = false;
     private boolean keyboardVisible = false;
+    private boolean quickPanelOpen = false;
+    private boolean lTriggerDown = false;
+    private boolean rTriggerDown = false;
     private LaunchConfig launchConfig;
     private GameSessionManager sessionManager;
     private GameSurfaceLifecycleController surfaceController;
@@ -68,12 +78,16 @@ public class GameplayActivity extends AppCompatActivity {
         layout = layoutManager.loadOrDefault();
         inputController = new VirtualInputController();
         inputController.applySensitivity(layout.mouseSensitivity, layout.scrollSensitivity, layout.invertY);
+        inputController.setMouseCaptured(layout.mouseCaptureDefault);
 
         overlayView = findViewById(R.id.gameplay_overlay);
         gameSurfaceView = findViewById(R.id.game_surface_view);
         virtualKeyboardInput = findViewById(R.id.virtual_keyboard_input);
-        editPanel = findViewById(R.id.panel_edit_sensitivity);
+        quickPanel = findViewById(R.id.panel_edit_sensitivity);
         txtTelemetry = findViewById(R.id.txt_input_telemetry);
+        btnMouse = findViewById(R.id.btn_toggle_mouse);
+        btnToggleOverlay = findViewById(R.id.btn_toggle_overlay);
+        btnQuickPreset = findViewById(R.id.btn_quick_preset);
         btnEdit = findViewById(R.id.btn_edit_layout);
 
         NexoraApplication app = NexoraApplication.getInstance();
@@ -85,11 +99,18 @@ public class GameplayActivity extends AppCompatActivity {
             }
         }
 
+        inputController.setCaptureStateListener((captured, cursorVisible) -> {
+            updateMouseButtonLabel();
+            overlayView.updateCursorVisibility();
+            txtTelemetry.setText(captured ? "MOUSE CAPTURED (Camera Mode)" : "MOUSE RELEASED (Cursor Mode)");
+        });
+
         // Wire diagnostic sink until native libpojavexec.so attaches its JNI sink
         inputController.attachSink(new VirtualInputController.NativeInputSink() {
             @Override
             public void onKeyEvent(int glfwKeyCode, boolean pressed) {
-                txtTelemetry.setText("KEY " + glfwKeyCode + (pressed ? " DOWN" : " UP"));
+                String mode = inputController.isMouseCaptured() ? "CAP" : "CUR";
+                txtTelemetry.setText("[" + mode + "] KEY " + glfwKeyCode + (pressed ? " DOWN" : " UP"));
             }
 
             @Override
@@ -99,12 +120,14 @@ public class GameplayActivity extends AppCompatActivity {
 
             @Override
             public void onMouseButton(int button, boolean pressed) {
-                txtTelemetry.setText("MOUSE BTN " + button + (pressed ? " DOWN" : " UP"));
+                String mode = inputController.isMouseCaptured() ? "CAP" : "CUR";
+                txtTelemetry.setText("[" + mode + "] MOUSE BTN " + button + (pressed ? " DOWN" : " UP"));
             }
 
             @Override
             public void onMouseDelta(float dx, float dy) {
-                txtTelemetry.setText(String.format(Locale.US, "LOOK dx=%.1f dy=%.1f", dx, dy));
+                String mode = inputController.isMouseCaptured() ? "CAM" : "CUR";
+                txtTelemetry.setText(String.format(Locale.US, "[%s] dx=%.1f dy=%.1f", mode, dx, dy));
             }
 
             @Override
@@ -116,25 +139,48 @@ public class GameplayActivity extends AppCompatActivity {
         overlayView.bind(layout, inputController);
         overlayView.setHapticFeedbackEnabled(launchConfig.hapticFeedbackEnabled);
         overlayView.setVisibility(launchConfig.touchControlsEnabled ? View.VISIBLE : View.INVISIBLE);
-        if (!launchConfig.physicalMouseEnabled) {
-            findViewById(R.id.btn_toggle_mouse).setAlpha(0.55f);
+        if (!launchConfig.physicalMouseEnabled && btnMouse != null) {
+            btnMouse.setAlpha(0.75f);
         }
+
         setupToolbar();
-        setupSensitivityPanel();
+        setupQuickControlsPanel();
         setupVirtualKeyboardBridge();
+        updateMouseButtonLabel();
+        updateOverlayToggleLabel();
     }
 
     private void setupToolbar() {
         findViewById(R.id.btn_toggle_keyboard).setOnClickListener(v -> toggleVirtualKeyboard());
-        findViewById(R.id.btn_toggle_mouse).setOnClickListener(v -> {
-            inputController.toggleVirtualMouse();
-            overlayView.updateCursorVisibility();
+        btnMouse.setOnClickListener(v -> inputController.toggleMouseCapture());
+        btnToggleOverlay.setOnClickListener(v -> {
+            boolean nextHidden = !overlayView.isControlsHidden();
+            overlayView.setControlsHidden(nextHidden);
+            updateOverlayToggleLabel();
+            txtTelemetry.setText(nextHidden ? "Controls hidden (camera drag active)" : "Controls visible");
+        });
+        findViewById(R.id.btn_quick_controls).setOnClickListener(v -> {
+            quickPanelOpen = !quickPanelOpen;
+            quickPanel.setVisibility(quickPanelOpen ? View.VISIBLE : View.GONE);
+            if (quickPanelOpen) {
+                syncQuickControlsUi();
+            }
         });
         btnEdit.setOnClickListener(v -> {
             inputController.releaseAll();
             startActivity(new Intent(this, ControlEditorActivity.class));
         });
         findViewById(R.id.btn_exit_gameplay).setOnClickListener(v -> handleExitGameplay());
+    }
+
+    private void updateMouseButtonLabel() {
+        if (btnMouse == null || inputController == null) return;
+        btnMouse.setText(inputController.isMouseCaptured() ? "MOUSE:CAP" : "MOUSE:CUR");
+    }
+
+    private void updateOverlayToggleLabel() {
+        if (btnToggleOverlay == null || overlayView == null) return;
+        btnToggleOverlay.setText(overlayView.isControlsHidden() ? "SHOW" : "HIDE");
     }
 
     private void handleExitGameplay() {
@@ -160,17 +206,35 @@ public class GameplayActivity extends AppCompatActivity {
         finish();
     }
 
-    private void setupSensitivityPanel() {
-        TextView txtMouse = findViewById(R.id.txt_sens_mouse);
-        TextView txtScroll = findViewById(R.id.txt_sens_scroll);
+    private void setupQuickControlsPanel() {
+        btnQuickPreset.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Select PC Control Preset")
+                .setItems(ControlLayoutManager.PRESET_LABELS, (d, which) -> {
+                    String id = ControlLayoutManager.PRESET_IDS[which];
+                    inputController.releaseAll();
+                    layout = ControlLayoutManager.createPresetLayout(id);
+                    overlayView.bind(layout, inputController);
+                    inputController.setMouseCaptured(layout.mouseCaptureDefault);
+                    syncQuickControlsUi();
+                    updateOverlayToggleLabel();
+                    txtTelemetry.setText("Loaded preset: " + ControlLayoutManager.PRESET_LABELS[which]);
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
+
+        SeekBar seekOpacity = findViewById(R.id.seek_overlay_opacity);
+        TextView txtOpacity = findViewById(R.id.txt_overlay_opacity);
         SeekBar seekMouse = findViewById(R.id.seek_mouse_sens);
+        TextView txtMouse = findViewById(R.id.txt_sens_mouse);
         SeekBar seekScroll = findViewById(R.id.seek_scroll_sens);
+        TextView txtScroll = findViewById(R.id.txt_sens_scroll);
+        SwitchCompat switchInvertY = findViewById(R.id.switch_invert_y);
 
-        seekMouse.setProgress(Math.round(layout.mouseSensitivity * 10f));
-        seekScroll.setProgress(Math.round(layout.scrollSensitivity * 10f));
-        txtMouse.setText(String.format(Locale.US, "Mouse sensitivity: %.1fx", layout.mouseSensitivity));
-        txtScroll.setText(String.format(Locale.US, "Scroll sensitivity: %.1fx", layout.scrollSensitivity));
-
+        seekOpacity.setOnSeekBarChangeListener(new SimpleSeek(p -> {
+            layout.overlayOpacity = Math.max(0.15f, p / 100f);
+            txtOpacity.setText(String.format(Locale.US, "Overlay opacity: %d%%", Math.round(layout.overlayOpacity * 100f)));
+            overlayView.rebuildControls();
+        }));
         seekMouse.setOnSeekBarChangeListener(new SimpleSeek(p -> {
             layout.mouseSensitivity = Math.max(0.2f, p / 10f);
             txtMouse.setText(String.format(Locale.US, "Mouse sensitivity: %.1fx", layout.mouseSensitivity));
@@ -181,19 +245,55 @@ public class GameplayActivity extends AppCompatActivity {
             txtScroll.setText(String.format(Locale.US, "Scroll sensitivity: %.1fx", layout.scrollSensitivity));
             inputController.applySensitivity(layout.mouseSensitivity, layout.scrollSensitivity, layout.invertY);
         }));
+        switchInvertY.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            layout.invertY = isChecked;
+            inputController.applySensitivity(layout.mouseSensitivity, layout.scrollSensitivity, layout.invertY);
+        });
 
         findViewById(R.id.btn_save_layout).setOnClickListener(v -> {
             try {
                 layoutManager.save(layout);
                 txtTelemetry.setText("Saved layout to nexora_controls.json");
-                editMode = false;
-                overlayView.setEditMode(false);
-                editPanel.setVisibility(View.GONE);
-                btnEdit.setText("EDIT");
+                quickPanelOpen = false;
+                quickPanel.setVisibility(View.GONE);
             } catch (Exception ex) {
                 txtTelemetry.setText("Save failed: " + ex.getMessage());
             }
         });
+
+        syncQuickControlsUi();
+    }
+
+    private void syncQuickControlsUi() {
+        if (layout == null) return;
+        String presetLabel = "Custom";
+        String canonical = ControlLayoutManager.canonicalPresetId(layout.presetId);
+        for (int i = 0; i < ControlLayoutManager.PRESET_IDS.length; i++) {
+            if (ControlLayoutManager.PRESET_IDS[i].equals(canonical)) {
+                presetLabel = ControlLayoutManager.PRESET_LABELS[i];
+                break;
+            }
+        }
+        btnQuickPreset.setText("Preset: " + presetLabel);
+
+        SeekBar seekOpacity = findViewById(R.id.seek_overlay_opacity);
+        TextView txtOpacity = findViewById(R.id.txt_overlay_opacity);
+        int opPct = Math.round(Math.max(0.15f, Math.min(1f, layout.overlayOpacity)) * 100f);
+        seekOpacity.setProgress(opPct);
+        txtOpacity.setText(String.format(Locale.US, "Overlay opacity: %d%%", opPct));
+
+        SeekBar seekMouse = findViewById(R.id.seek_mouse_sens);
+        TextView txtMouse = findViewById(R.id.txt_sens_mouse);
+        seekMouse.setProgress(Math.round(layout.mouseSensitivity * 10f));
+        txtMouse.setText(String.format(Locale.US, "Mouse sensitivity: %.1fx", layout.mouseSensitivity));
+
+        SeekBar seekScroll = findViewById(R.id.seek_scroll_sens);
+        TextView txtScroll = findViewById(R.id.txt_sens_scroll);
+        seekScroll.setProgress(Math.round(layout.scrollSensitivity * 10f));
+        txtScroll.setText(String.format(Locale.US, "Scroll sensitivity: %.1fx", layout.scrollSensitivity));
+
+        SwitchCompat switchInvertY = findViewById(R.id.switch_invert_y);
+        switchInvertY.setChecked(layout.invertY);
     }
 
     private void setupVirtualKeyboardBridge() {
@@ -217,11 +317,23 @@ public class GameplayActivity extends AppCompatActivity {
         });
         virtualKeyboardInput.setOnKeyListener((v, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_ENTER) {
-                inputController.sendRawKey(GlfwKeyCodes.KEY_ENTER, event.getAction() == KeyEvent.ACTION_DOWN);
+                if (event.getRepeatCount() == 0) {
+                    inputController.sendRawKey(
+                            VirtualInputController.SOURCE_DIRECT,
+                            GlfwKeyCodes.KEY_ENTER,
+                            event.getAction() == KeyEvent.ACTION_DOWN
+                    );
+                }
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DEL) {
-                inputController.sendRawKey(GlfwKeyCodes.KEY_BACKSPACE, event.getAction() == KeyEvent.ACTION_DOWN);
+                if (event.getRepeatCount() == 0) {
+                    inputController.sendRawKey(
+                            VirtualInputController.SOURCE_DIRECT,
+                            GlfwKeyCodes.KEY_BACKSPACE,
+                            event.getAction() == KeyEvent.ACTION_DOWN
+                    );
+                }
                 return true;
             }
             return false;
@@ -233,6 +345,7 @@ public class GameplayActivity extends AppCompatActivity {
         if (imm == null) return;
         if (keyboardVisible) {
             imm.hideSoftInputFromWindow(virtualKeyboardInput.getWindowToken(), 0);
+            virtualKeyboardInput.clearFocus();
             keyboardVisible = false;
         } else {
             virtualKeyboardInput.requestFocus();
@@ -270,6 +383,8 @@ public class GameplayActivity extends AppCompatActivity {
         if (layoutManager != null && overlayView != null && inputController != null) {
             layout = layoutManager.loadOrDefault();
             overlayView.bind(layout, inputController);
+            syncQuickControlsUi();
+            updateOverlayToggleLabel();
         }
         if (sessionManager != null && sessionManager.isSessionActive()) {
             sessionManager.markRunningForeground("Minecraft running");
@@ -286,6 +401,8 @@ public class GameplayActivity extends AppCompatActivity {
             }
             keyboardVisible = false;
         }
+        lTriggerDown = false;
+        rTriggerDown = false;
         if (inputController != null) {
             inputController.releaseAll();
         }
@@ -298,7 +415,6 @@ public class GameplayActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
-        // Keep persistent game runtime alive when user presses Home, opens Discord/Browser, or turns screen off.
         if (sessionManager != null && sessionManager.isSessionActive()) {
             sessionManager.markRunningBackground("Activity stopped — runtime preserved in background");
         }
@@ -307,8 +423,6 @@ public class GameplayActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         if (surfaceController != null) {
-            // Only detach the SurfaceHolder callback from this destroyed Activity window.
-            // Never release the active JVM or renderer context here.
             surfaceController.detachViewOnly();
         }
         super.onDestroy();
@@ -321,8 +435,14 @@ public class GameplayActivity extends AppCompatActivity {
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
             float deadzone = launchConfig.gamepadDeadzone;
             float sens = launchConfig.gamepadSensitivity;
+
+            // Right analog stick -> camera / mouse delta (PlayStation / Xbox / BT / USB)
             float rx = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone);
             float ry = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone);
+            if (rx == 0f && ry == 0f) {
+                rx = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RX), deadzone);
+                ry = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RY), deadzone);
+            }
             if (rx != 0f || ry != 0f) {
                 float touchSens = (layout != null && layout.mouseSensitivity >= 0.2f) ? layout.mouseSensitivity : 1.0f;
                 float touchInvert = (layout != null && layout.invertY) ? -1.0f : 1.0f;
@@ -332,12 +452,36 @@ public class GameplayActivity extends AppCompatActivity {
                         ry * 18f * (sens / touchSens) * (gamepadInvert * touchInvert)
                 );
             }
+
+            // Left analog stick -> isolated gamepad source (never releases virtual WASD buttons)
             float lx = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone);
             float ly = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone);
-            inputController.sendRawKey(GlfwKeyCodes.KEY_W, ly < -0.35f);
-            inputController.sendRawKey(GlfwKeyCodes.KEY_S, ly > 0.35f);
-            inputController.sendRawKey(GlfwKeyCodes.KEY_A, lx < -0.35f);
-            inputController.sendRawKey(GlfwKeyCodes.KEY_D, lx > 0.35f);
+            inputController.pressKey(VirtualInputController.SOURCE_GAMEPAD, GlfwKeyCodes.KEY_W, ly < -0.35f);
+            inputController.pressKey(VirtualInputController.SOURCE_GAMEPAD, GlfwKeyCodes.KEY_S, ly > 0.35f);
+            inputController.pressKey(VirtualInputController.SOURCE_GAMEPAD, GlfwKeyCodes.KEY_A, lx < -0.35f);
+            inputController.pressKey(VirtualInputController.SOURCE_GAMEPAD, GlfwKeyCodes.KEY_D, lx > 0.35f);
+
+            // D-Pad HAT axes -> isolated hat source
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_W, hatY < -0.5f);
+            inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_S, hatY > 0.5f);
+            inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_A, hatX < -0.5f);
+            inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_D, hatX > 0.5f);
+
+            // Analog triggers L2/R2 (supports both standard LTRIGGER/RTRIGGER and BRAKE/GAS)
+            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
+            boolean nextLt = lt > 0.45f;
+            boolean nextRt = rt > 0.45f;
+            if (nextLt != lTriggerDown) {
+                lTriggerDown = nextLt;
+                inputController.pressMouseButton(SOURCE_GAMEPAD_TRIGGER, GlfwKeyCodes.MOUSE_BUTTON_RIGHT, lTriggerDown);
+            }
+            if (nextRt != rTriggerDown) {
+                rTriggerDown = nextRt;
+                inputController.pressMouseButton(SOURCE_GAMEPAD_TRIGGER, GlfwKeyCodes.MOUSE_BUTTON_LEFT, rTriggerDown);
+            }
             return true;
         }
         return super.onGenericMotionEvent(event);
@@ -345,14 +489,43 @@ public class GameplayActivity extends AppCompatActivity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (event.getRepeatCount() > 0 && isGameInputKey(event)) {
+            return true; // Prevent duplicate key-down repeats into LWJGL
+        }
         if (handleGamepadKey(keyCode, true, event)) return true;
+        if (handleHardwareKeyboardKey(keyCode, true, event)) return true;
         return super.onKeyDown(keyCode, event);
     }
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         if (handleGamepadKey(keyCode, false, event)) return true;
+        if (handleHardwareKeyboardKey(keyCode, false, event)) return true;
         return super.onKeyUp(keyCode, event);
+    }
+
+    private boolean isGameInputKey(KeyEvent event) {
+        int src = event.getSource();
+        return (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || ((src & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD && !keyboardVisible);
+    }
+
+    private boolean handleHardwareKeyboardKey(int keyCode, boolean pressed, KeyEvent event) {
+        if (keyboardVisible || inputController == null) return false;
+        int src = event.getSource();
+        boolean isKb = (src & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD;
+        boolean isGamepad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if (!isKb || isGamepad) return false;
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_BACK) {
+            return false;
+        }
+        int glfw = GlfwKeyCodes.fromAndroidKeyCode(keyCode);
+        if (glfw == GlfwKeyCodes.KEY_UNKNOWN) return false;
+        inputController.pressKey(VirtualInputController.SOURCE_HARDWARE_KB, glfw, pressed);
+        return true;
     }
 
     private boolean handleGamepadKey(int keyCode, boolean pressed, KeyEvent event) {
@@ -365,33 +538,55 @@ public class GameplayActivity extends AppCompatActivity {
         if (!fromGamepad) return false;
 
         boolean nintendo = "nintendo".equals(launchConfig.gamepadButtonPreset);
+        String gpSrc = VirtualInputController.SOURCE_GAMEPAD;
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A:
-                inputController.sendRawKey(nintendo ? GlfwKeyCodes.KEY_Q : GlfwKeyCodes.KEY_SPACE, pressed);
+                inputController.pressKey(gpSrc, nintendo ? GlfwKeyCodes.KEY_Q : GlfwKeyCodes.KEY_SPACE, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_B:
-                inputController.sendRawKey(nintendo ? GlfwKeyCodes.KEY_SPACE : GlfwKeyCodes.KEY_Q, pressed);
+                inputController.pressKey(gpSrc, nintendo ? GlfwKeyCodes.KEY_SPACE : GlfwKeyCodes.KEY_Q, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_X:
-                inputController.sendRawKey(GlfwKeyCodes.KEY_E, pressed);
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_E, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_Y:
-                inputController.sendRawKey(GlfwKeyCodes.KEY_T, pressed);
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_T, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_R1:
-                inputController.sendMouseButton(0, pressed);
+                inputController.pressMouseButton(gpSrc, GlfwKeyCodes.MOUSE_BUTTON_LEFT, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_L1:
-                inputController.sendMouseButton(1, pressed);
+                inputController.pressMouseButton(gpSrc, GlfwKeyCodes.MOUSE_BUTTON_RIGHT, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R2:
+                inputController.pressMouseButton(gpSrc, GlfwKeyCodes.MOUSE_BUTTON_LEFT, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+                inputController.pressMouseButton(gpSrc, GlfwKeyCodes.MOUSE_BUTTON_RIGHT, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_THUMBL:
-                inputController.sendRawKey(GlfwKeyCodes.KEY_LEFT_CONTROL, pressed);
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_LEFT_CONTROL, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_THUMBR:
-                inputController.sendRawKey(GlfwKeyCodes.KEY_LEFT_SHIFT, pressed);
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_LEFT_SHIFT, pressed);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_START:
-                inputController.sendRawKey(GlfwKeyCodes.KEY_ESCAPE, pressed);
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_ESCAPE, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+                inputController.pressKey(gpSrc, GlfwKeyCodes.KEY_TAB, pressed);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_F5, pressed);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                inputController.pressKey(SOURCE_GAMEPAD_HAT, GlfwKeyCodes.KEY_Q, pressed);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (pressed) inputController.scrollWheel(0f, -1.0f);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (pressed) inputController.scrollWheel(0f, 1.0f);
                 return true;
             default:
                 return false;
@@ -405,7 +600,13 @@ public class GameplayActivity extends AppCompatActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && (launchConfig == null || launchConfig.fullscreenEnabled)) {
+        if (!hasFocus) {
+            if (inputController != null) {
+                inputController.releaseAll();
+            }
+            return;
+        }
+        if (launchConfig == null || launchConfig.fullscreenEnabled) {
             enterFullscreenMode();
         }
     }
@@ -423,7 +624,9 @@ public class GameplayActivity extends AppCompatActivity {
 
         @Override
         public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-            cb.onChanged(progress);
+            if (fromUser) {
+                cb.onChanged(progress);
+            }
         }
 
         @Override

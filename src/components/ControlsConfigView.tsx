@@ -66,21 +66,91 @@ const CATEGORIES: Array<{
   { id: 'about', label: 'About & Updates', desc: 'Version & manifest check', icon: Info, keywords: 'update version build info' },
 ];
 
-const DEFAULT_BUTTONS: ControlButtonConfig[] = [
-  { id: 'btn_jump', label: 'JUMP', binding: 'KEY_SPACE', x: 0.84, y: 0.72, width: 0.12, height: 0.16, opacity: 0.78, toggleable: false },
-  { id: 'btn_sneak', label: 'SNK', binding: 'KEY_LEFT_SHIFT', x: 0.71, y: 0.74, width: 0.1, height: 0.14, opacity: 0.74, toggleable: true },
-  { id: 'btn_sprint', label: 'SPR', binding: 'KEY_LEFT_CONTROL', x: 0.05, y: 0.34, width: 0.09, height: 0.12, opacity: 0.74, toggleable: true },
-  { id: 'btn_inv', label: 'INV', binding: 'KEY_E', x: 0.46, y: 0.83, width: 0.09, height: 0.12, opacity: 0.75, toggleable: false },
-  { id: 'btn_atk', label: 'ATK', binding: 'MOUSE_LEFT', x: 0.73, y: 0.52, width: 0.1, height: 0.14, opacity: 0.76, toggleable: false },
-  { id: 'btn_use', label: 'USE', binding: 'MOUSE_RIGHT', x: 0.86, y: 0.52, width: 0.1, height: 0.14, opacity: 0.76, toggleable: false },
-  { id: 'btn_scrl_up', label: 'S+', binding: 'MOUSE_SCROLL_UP', x: 0.88, y: 0.3, width: 0.08, height: 0.11, opacity: 0.68, toggleable: false },
-  { id: 'btn_scrl_dn', label: 'S-', binding: 'MOUSE_SCROLL_DOWN', x: 0.78, y: 0.3, width: 0.08, height: 0.11, opacity: 0.68, toggleable: false },
-  { id: 'btn_drop', label: 'Q', binding: 'KEY_Q', x: 0.35, y: 0.83, width: 0.08, height: 0.12, opacity: 0.68, toggleable: false },
-  { id: 'btn_chat', label: 'CHAT', binding: 'KEY_T', x: 0.57, y: 0.83, width: 0.09, height: 0.12, opacity: 0.68, toggleable: false },
-  { id: 'btn_esc', label: 'ESC', binding: 'KEY_ESCAPE', x: 0.03, y: 0.04, width: 0.08, height: 0.11, opacity: 0.72, toggleable: false },
+type PcPresetId = 'default_pc' | 'survival' | 'creative' | 'pvp' | 'minimal' | 'custom';
+
+const PRESET_OPTIONS: Array<{ id: PcPresetId; label: string }> = [
+  { id: 'default_pc', label: 'Default PC' },
+  { id: 'survival', label: 'Survival' },
+  { id: 'creative', label: 'Creative' },
+  { id: 'pvp', label: 'PvP' },
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'custom', label: 'Custom' },
 ];
 
+function makeWasdCluster(ox: number, oy: number, kw: number, kh: number, gap: number, opacity: number): ControlButtonConfig[] {
+  return [
+    { id: 'btn_key_w', label: 'W', binding: 'KEY_W', type: 'key', x: Number((ox + kw + gap).toFixed(3)), y: oy, width: kw, height: kh, opacity, toggleable: false },
+    { id: 'btn_key_a', label: 'A', binding: 'KEY_A', type: 'key', x: ox, y: Number((oy + kh + gap).toFixed(3)), width: kw, height: kh, opacity, toggleable: false },
+    { id: 'btn_key_s', label: 'S', binding: 'KEY_S', type: 'key', x: Number((ox + kw + gap).toFixed(3)), y: Number((oy + kh + gap).toFixed(3)), width: kw, height: kh, opacity, toggleable: false },
+    { id: 'btn_key_d', label: 'D', binding: 'KEY_D', type: 'key', x: Number((ox + (kw + gap) * 2).toFixed(3)), y: Number((oy + kh + gap).toFixed(3)), width: kw, height: kh, opacity, toggleable: false },
+  ];
+}
+
+function makeHotbarRow(sx: number, y: number, w: number, h: number, gap: number, opacity: number): ControlButtonConfig[] {
+  return Array.from({ length: 9 }, (_, i) => {
+    const slot = i + 1;
+    return {
+      id: `btn_slot_${slot}`,
+      label: String(slot),
+      binding: `KEY_${slot}`,
+      type: 'key',
+      x: Number((sx + i * (w + gap)).toFixed(3)),
+      y,
+      width: w,
+      height: h,
+      opacity,
+      toggleable: false,
+    };
+  });
+}
+
+function buildPresetButtons(presetId: PcPresetId): ControlButtonConfig[] {
+  if (presetId === 'minimal') {
+    return [
+      { id: 'btn_esc', label: 'ESC', binding: 'KEY_ESCAPE', type: 'key', x: 0.02, y: 0.04, width: 0.068, height: 0.095, opacity: 0.62, toggleable: false },
+      { id: 'btn_f5', label: 'F5', binding: 'KEY_F5', type: 'camera', x: 0.1, y: 0.04, width: 0.06, height: 0.095, opacity: 0.58, toggleable: false },
+      ...makeWasdCluster(0.03, 0.54, 0.068, 0.118, 0.008, 0.64),
+      { id: 'btn_shift', label: 'SHIFT', binding: 'KEY_LEFT_SHIFT', type: 'crouch', x: 0.03, y: 0.39, width: 0.075, height: 0.1, opacity: 0.62, toggleable: true },
+      { id: 'btn_inv', label: 'E', binding: 'KEY_E', type: 'key', x: 0.115, y: 0.39, width: 0.062, height: 0.1, opacity: 0.62, toggleable: false },
+      { id: 'btn_mouse_move', label: 'MOUSE PAD', binding: 'MOUSE_MOVE', type: 'mouse_move', x: 0.46, y: 0.22, width: 0.26, height: 0.48, opacity: 0.34, toggleable: false },
+      { id: 'btn_lmb', label: 'LMB', binding: 'MOUSE_LEFT', type: 'fire', x: 0.77, y: 0.48, width: 0.092, height: 0.14, opacity: 0.68, toggleable: false },
+      { id: 'btn_rmb', label: 'RMB', binding: 'MOUSE_RIGHT', type: 'aim', x: 0.875, y: 0.48, width: 0.092, height: 0.14, opacity: 0.68, toggleable: false },
+      { id: 'btn_space', label: 'SPACE', binding: 'KEY_SPACE', type: 'jump', x: 0.83, y: 0.66, width: 0.135, height: 0.145, opacity: 0.7, toggleable: false },
+    ];
+  }
+  const base: ControlButtonConfig[] = [
+    { id: 'btn_esc', label: 'ESC', binding: 'KEY_ESCAPE', type: 'key', x: 0.02, y: 0.04, width: 0.068, height: 0.095, opacity: 0.72, toggleable: false },
+    { id: 'btn_f5', label: 'F5', binding: 'KEY_F5', type: 'camera', x: 0.1, y: 0.04, width: 0.06, height: 0.095, opacity: 0.68, toggleable: false },
+    { id: 'btn_offhand', label: 'F', binding: 'KEY_F', type: 'key', x: 0.17, y: 0.04, width: 0.058, height: 0.095, opacity: 0.68, toggleable: false },
+    ...makeWasdCluster(0.03, 0.5, presetId === 'pvp' ? 0.078 : 0.072, presetId === 'pvp' ? 0.135 : 0.125, 0.008, 0.76),
+    { id: 'btn_ctrl', label: 'CTRL', binding: 'KEY_LEFT_CONTROL', type: 'sprint', x: 0.03, y: 0.34, width: 0.075, height: 0.105, opacity: 0.74, toggleable: true },
+    { id: 'btn_shift', label: 'SHIFT', binding: 'KEY_LEFT_SHIFT', type: 'crouch', x: 0.115, y: 0.34, width: 0.08, height: 0.105, opacity: 0.74, toggleable: true },
+    { id: 'btn_drop', label: 'Q', binding: 'KEY_Q', type: 'key', x: 0.205, y: 0.34, width: 0.06, height: 0.105, opacity: 0.7, toggleable: false },
+    { id: 'btn_mouse_move', label: 'MOUSE PAD', binding: 'MOUSE_MOVE', type: 'mouse_move', x: 0.44, y: 0.18, width: 0.26, height: 0.48, opacity: 0.42, toggleable: false },
+    { id: 'btn_scrl_up', label: 'S+', binding: 'MOUSE_SCROLL_UP', type: 'scroll_up', x: 0.77, y: 0.26, width: 0.068, height: 0.095, opacity: 0.68, toggleable: false },
+    { id: 'btn_scrl_dn', label: 'S-', binding: 'MOUSE_SCROLL_DOWN', type: 'scroll_down', x: 0.85, y: 0.26, width: 0.068, height: 0.095, opacity: 0.68, toggleable: false },
+    { id: 'btn_lmb', label: 'LMB', binding: 'MOUSE_LEFT', type: 'fire', x: 0.74, y: 0.42, width: presetId === 'pvp' ? 0.115 : 0.105, height: presetId === 'pvp' ? 0.175 : 0.155, opacity: 0.8, toggleable: false },
+    { id: 'btn_rmb', label: 'RMB', binding: 'MOUSE_RIGHT', type: 'aim', x: 0.86, y: 0.42, width: 0.105, height: presetId === 'pvp' ? 0.17 : 0.155, opacity: 0.8, toggleable: false },
+    { id: 'btn_inv', label: 'E', binding: 'KEY_E', type: 'key', x: 0.74, y: 0.62, width: 0.085, height: 0.13, opacity: 0.76, toggleable: false },
+    { id: 'btn_space', label: 'SPACE', binding: 'KEY_SPACE', type: 'jump', x: 0.838, y: 0.62, width: 0.128, height: 0.145, opacity: 0.8, toggleable: false },
+    ...makeHotbarRow(0.285, 0.865, 0.048, 0.095, 0.006, 0.66),
+  ];
+  if (presetId === 'survival') {
+    base.push({ id: 'btn_chat', label: 'T', binding: 'KEY_T', type: 'key', x: 0.24, y: 0.04, width: 0.058, height: 0.095, opacity: 0.68, toggleable: false });
+  } else if (presetId === 'creative') {
+    base.push({ id: 'btn_chat', label: 'T', binding: 'KEY_T', type: 'key', x: 0.24, y: 0.04, width: 0.058, height: 0.095, opacity: 0.68, toggleable: false });
+    base.push({ id: 'btn_mmb', label: 'MMB', binding: 'MOUSE_MIDDLE', type: 'mouse_button', x: 0.74, y: 0.14, width: 0.08, height: 0.095, opacity: 0.72, toggleable: false });
+  }
+  return base;
+}
+
+const DEFAULT_BUTTONS: ControlButtonConfig[] = buildPresetButtons('default_pc');
+
 const BINDING_OPTIONS = [
+  'KEY_W',
+  'KEY_A',
+  'KEY_S',
+  'KEY_D',
   'KEY_SPACE',
   'KEY_LEFT_SHIFT',
   'KEY_LEFT_CONTROL',
@@ -88,26 +158,38 @@ const BINDING_OPTIONS = [
   'KEY_Q',
   'KEY_F',
   'KEY_T',
+  'KEY_R',
+  'KEY_TAB',
   'KEY_ESCAPE',
   'KEY_F3',
   'KEY_F5',
-  'KEY_W',
-  'KEY_A',
-  'KEY_S',
-  'KEY_D',
+  'KEY_1',
+  'KEY_2',
+  'KEY_3',
+  'KEY_4',
+  'KEY_5',
+  'KEY_6',
+  'KEY_7',
+  'KEY_8',
+  'KEY_9',
   'MOUSE_LEFT',
   'MOUSE_RIGHT',
   'MOUSE_MIDDLE',
   'MOUSE_SCROLL_UP',
   'MOUSE_SCROLL_DOWN',
+  'MOUSE_MOVE',
 ];
 
 interface StoredControlsState {
+  presetId: PcPresetId;
   buttons: ControlButtonConfig[];
   joystickEnabled: boolean;
   joystickX: number;
   joystickY: number;
   joystickSize: number;
+  overlayOpacity: number;
+  controlsVisible: boolean;
+  mouseCaptureDefault: boolean;
   mouseSensitivity: number;
   scrollSensitivity: number;
   invertY: boolean;
@@ -143,18 +225,23 @@ export function ControlsConfigView({
   const [category, setCategory] = useState<SettingsCategoryId>('general');
   const [catQuery, setCatQuery] = useState('');
 
-  // Persisted touch control editor state
+  // Persisted PojavLauncher PC control editor state
   const storedControls = readStorage<Partial<StoredControlsState>>(STORAGE_KEYS.controls, {});
+  const [presetId, setPresetId] = useState<PcPresetId>(storedControls.presetId ?? 'default_pc');
   const [buttons, setButtons] = useState<ControlButtonConfig[]>(
     Array.isArray(storedControls.buttons) && storedControls.buttons.length > 0
       ? storedControls.buttons
       : DEFAULT_BUTTONS
   );
-  const [selectedId, setSelectedId] = useState<string>(buttons[0]?.id ?? 'btn_jump');
-  const [joystickEnabled, setJoystickEnabled] = useState<boolean>(storedControls.joystickEnabled ?? true);
+  const [selectedId, setSelectedId] = useState<string>(buttons[0]?.id ?? 'btn_key_w');
+  const [joystickEnabled, setJoystickEnabled] = useState<boolean>(storedControls.joystickEnabled ?? false);
   const [joystickX, setJoystickX] = useState<number>(storedControls.joystickX ?? 0.04);
   const [joystickY, setJoystickY] = useState<number>(storedControls.joystickY ?? 0.5);
   const [joystickSize, setJoystickSize] = useState<number>(storedControls.joystickSize ?? 0.22);
+  const [overlayOpacity, setOverlayOpacity] = useState<number>(storedControls.overlayOpacity ?? 1.0);
+  const [controlsVisible, setControlsVisible] = useState<boolean>(storedControls.controlsVisible ?? true);
+  const [mouseCaptureDefault, setMouseCaptureDefault] = useState<boolean>(storedControls.mouseCaptureDefault ?? true);
+  const [portraitPreview, setPortraitPreview] = useState<boolean>(false);
   const [mouseSensitivity, setMouseSensitivity] = useState<number>(storedControls.mouseSensitivity ?? 1.0);
   const [scrollSensitivity, setScrollSensitivity] = useState<number>(storedControls.scrollSensitivity ?? 1.0);
   const [invertY, setInvertY] = useState<boolean>(storedControls.invertY ?? false);
@@ -183,16 +270,33 @@ export function ControlsConfigView({
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.controls, {
+      presetId,
       buttons,
       joystickEnabled,
       joystickX,
       joystickY,
       joystickSize,
+      overlayOpacity,
+      controlsVisible,
+      mouseCaptureDefault,
       mouseSensitivity,
       scrollSensitivity,
       invertY,
     });
-  }, [buttons, joystickEnabled, joystickX, joystickY, joystickSize, mouseSensitivity, scrollSensitivity, invertY]);
+  }, [
+    presetId,
+    buttons,
+    joystickEnabled,
+    joystickX,
+    joystickY,
+    joystickSize,
+    overlayOpacity,
+    controlsVisible,
+    mouseCaptureDefault,
+    mouseSensitivity,
+    scrollSensitivity,
+    invertY,
+  ]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<{ target: 'joystick' | string; offsetX: number; offsetY: number } | null>(null);
@@ -263,19 +367,26 @@ export function ControlsConfigView({
     setButtons((prev) => prev.map((b) => (b.id === selected.id ? { ...b, ...patch } : b)));
   };
 
-  const addButton = () => {
-    const id = `btn_${Date.now().toString(36)}`;
-    const next: ControlButtonConfig = {
-      id,
-      label: 'F3',
-      binding: 'KEY_F3',
-      x: 0.45,
-      y: 0.25,
-      width: 0.08,
-      height: 0.12,
-      opacity: 0.72,
-      toggleable: false,
-    };
+  const applyPreset = (nextPreset: PcPresetId) => {
+    const nextButtons = buildPresetButtons(nextPreset);
+    setPresetId(nextPreset);
+    setButtons(nextButtons);
+    setSelectedId(nextButtons[0]?.id ?? 'btn_key_w');
+    setJoystickEnabled(false);
+    setMouseSensitivity(nextPreset === 'pvp' ? 1.35 : nextPreset === 'creative' ? 0.9 : 1.0);
+    setScrollSensitivity(nextPreset === 'pvp' ? 1.2 : 1.0);
+    const label = PRESET_OPTIONS.find((p) => p.id === nextPreset)?.label ?? nextPreset;
+    onNotify(`Loaded ${label} preset`, `${nextButtons.length} PC keyboard/mouse controls`);
+  };
+
+  const addButton = (kind: 'key' | 'mouse_button' | 'mouse_move' = 'key') => {
+    const id = `btn_${kind}_${Date.now().toString(36)}`;
+    const next: ControlButtonConfig =
+      kind === 'mouse_move'
+        ? { id, label: 'MOUSE PAD', binding: 'MOUSE_MOVE', type: 'mouse_move', x: 0.42, y: 0.22, width: 0.24, height: 0.42, opacity: 0.42, toggleable: false }
+        : kind === 'mouse_button'
+          ? { id, label: 'MMB', binding: 'MOUSE_MIDDLE', type: 'mouse_button', x: 0.56, y: 0.24, width: 0.085, height: 0.12, opacity: 0.76, toggleable: false }
+          : { id, label: 'F3', binding: 'KEY_F3', type: 'key', x: 0.45, y: 0.25, width: 0.075, height: 0.11, opacity: 0.74, toggleable: false };
     setButtons((prev) => [...prev, next]);
     setSelectedId(id);
   };
@@ -288,32 +399,64 @@ export function ControlsConfigView({
   };
 
   const resetControls = () => {
-    setButtons(DEFAULT_BUTTONS);
-    setSelectedId('btn_jump');
-    setJoystickEnabled(true);
-    setJoystickX(0.04);
-    setJoystickY(0.5);
-    setJoystickSize(0.22);
+    setPresetId('default_pc');
+    setButtons(buildPresetButtons('default_pc'));
+    setSelectedId('btn_key_w');
+    setJoystickEnabled(false);
+    setOverlayOpacity(1.0);
+    setControlsVisible(true);
+    setMouseCaptureDefault(true);
     setMouseSensitivity(1.0);
     setScrollSensitivity(1.0);
     setInvertY(false);
-    onNotify('Reset touch controls', 'Restored default 16:9 schema v2 layout');
+    onNotify('Reset PC controls', 'Restored Default PC layout (schema v2)');
   };
 
   const exportControlsJson = () => {
     downloadJsonFile('nexora_controls.json', {
       schemaVersion: 2,
-      name: 'Custom NEXORA Touch Layout',
+      presetId,
+      name: `NEXORA ${PRESET_OPTIONS.find((p) => p.id === presetId)?.label ?? 'Custom'}`,
       joystickEnabled,
       joystickX,
       joystickY,
       joystickSize,
+      overlayOpacity,
+      controlsVisible,
+      mouseCaptureDefault,
       mouseSensitivity,
       scrollSensitivity,
       invertY,
       buttons,
     });
-    onNotify('Exported nexora_controls.json', `${buttons.length} virtual buttons`);
+    onNotify('Exported nexora_controls.json', `${buttons.length} PC controls`);
+  };
+
+  const importControlsJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    file.text().then((raw) => {
+      try {
+        const parsed = JSON.parse(raw) as Partial<StoredControlsState>;
+        if (!Array.isArray(parsed.buttons) || parsed.buttons.length === 0) {
+          throw new Error('Missing buttons array');
+        }
+        setButtons(parsed.buttons);
+        setSelectedId(parsed.buttons[0].id);
+        if (parsed.presetId) setPresetId(parsed.presetId);
+        if (typeof parsed.joystickEnabled === 'boolean') setJoystickEnabled(parsed.joystickEnabled);
+        if (typeof parsed.overlayOpacity === 'number') setOverlayOpacity(parsed.overlayOpacity);
+        if (typeof parsed.controlsVisible === 'boolean') setControlsVisible(parsed.controlsVisible);
+        if (typeof parsed.mouseCaptureDefault === 'boolean') setMouseCaptureDefault(parsed.mouseCaptureDefault);
+        if (typeof parsed.mouseSensitivity === 'number') setMouseSensitivity(parsed.mouseSensitivity);
+        if (typeof parsed.scrollSensitivity === 'number') setScrollSensitivity(parsed.scrollSensitivity);
+        if (typeof parsed.invertY === 'boolean') setInvertY(parsed.invertY);
+        onNotify('Imported nexora_controls.json', `${parsed.buttons.length} PC controls loaded`);
+      } catch (err) {
+        onNotify('Import failed', err instanceof Error ? err.message : 'Invalid JSON');
+      }
+    });
+    e.target.value = '';
   };
 
   const exportConfigJson = () => {
@@ -661,26 +804,66 @@ export function ControlsConfigView({
             </div>
           )}
 
-          {/* 6. CONTROLS (Interactive 16:9 Drag-and-Drop Editor) */}
+          {/* 6. CONTROLS (PojavLauncher PC Keyboard & Mouse Editor) */}
           {category === 'controls' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-slate-400">
-                  Drag virtual buttons or joystick on the 16:9 stage. Layout saves automatically.
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PRESET_OPTIONS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyPreset(p.id)}
+                      className={`min-h-[30px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+                        presetId === p.id
+                          ? 'border-purple-400 bg-purple-500/25 text-white'
+                          : 'border-white/15 bg-[#12162b] text-slate-300 hover:border-purple-400/50'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={addButton}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#151a31] px-3 text-xs font-medium text-slate-200 hover:border-purple-400/50"
+                    onClick={() => addButton('key')}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 bg-[#151a31] px-2.5 text-[11px] font-medium text-slate-200 hover:border-purple-400/50"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Add Button
+                    Add Key
                   </button>
                   <button
                     type="button"
+                    onClick={() => addButton('mouse_button')}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 bg-[#151a31] px-2.5 text-[11px] font-medium text-slate-200 hover:border-purple-400/50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Mouse Btn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addButton('mouse_move')}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-sky-400/35 bg-[#122036] px-2.5 text-[11px] font-medium text-sky-200 hover:border-sky-400/70"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Mouse Pad
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortraitPreview((v) => !v)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 px-2.5 text-[11px] font-medium text-slate-300 hover:border-purple-400/50"
+                  >
+                    {portraitPreview ? 'Portrait' : 'Landscape'}
+                  </button>
+                  <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-white/15 px-2.5 text-[11px] font-medium text-slate-300 hover:border-purple-400/50">
+                    Import JSON
+                    <input type="file" accept=".json,application/json" onChange={importControlsJson} className="hidden" />
+                  </label>
+                  <button
+                    type="button"
                     onClick={resetControls}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 px-3 text-xs font-medium text-slate-300 hover:border-purple-400/50"
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 px-2.5 text-[11px] font-medium text-slate-300 hover:border-purple-400/50"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Reset
@@ -688,7 +871,7 @@ export function ControlsConfigView({
                   <button
                     type="button"
                     onClick={exportControlsJson}
-                    className="nx-play-btn inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3.5 text-xs font-bold text-white"
+                    className="nx-play-btn inline-flex min-h-[32px] items-center gap-1 rounded-lg px-3 text-[11px] font-bold text-white"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Export JSON
@@ -698,67 +881,91 @@ export function ControlsConfigView({
 
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 <div className="space-y-3 xl:col-span-8">
-                  <div
-                    ref={stageRef}
-                    className="relative aspect-video w-full touch-none overflow-hidden rounded-2xl border border-purple-500/25 bg-[#070914]"
-                    style={{
-                      backgroundImage:
-                        'linear-gradient(to right, rgba(139,92,246,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(139,92,246,0.12) 1px, transparent 1px)',
-                      backgroundSize: '10% 10%',
-                    }}
-                  >
-                    {joystickEnabled && (
-                      <div
-                        onPointerDown={handlePointerDownJoystick}
-                        onPointerMove={handlePointerMove}
-                        onPointerUp={handlePointerUp}
-                        onPointerCancel={handlePointerUp}
-                        style={{
-                          left: `${joystickX * 100}%`,
-                          top: `${joystickY * 100}%`,
-                          width: `${joystickSize * 100}%`,
-                          aspectRatio: '1 / 1',
-                        }}
-                        className="absolute flex cursor-grab items-center justify-center rounded-full border-2 border-purple-400/80 bg-[#121629]/75 select-none active:cursor-grabbing"
-                      >
-                        <div className="flex h-[36%] w-[36%] items-center justify-center rounded-full bg-[var(--nx-accent)] font-mono text-[10px] font-bold text-white">
-                          MOVE
-                        </div>
-                      </div>
-                    )}
-                    {buttons.map((btn) => {
-                      const isSelected = btn.id === selected?.id;
-                      return (
-                        <button
-                          key={btn.id}
-                          type="button"
-                          onPointerDown={(e) => handlePointerDownButton(e, btn)}
+                  <div className="flex justify-center rounded-2xl border border-white/10 bg-[#050712] p-2">
+                    <div
+                      ref={stageRef}
+                      className={`relative touch-none overflow-hidden rounded-xl border border-purple-500/25 bg-[#070914] ${
+                        portraitPreview ? 'aspect-[9/16] w-[260px]' : 'aspect-video w-full'
+                      }`}
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(to right, rgba(139,92,246,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(139,92,246,0.12) 1px, transparent 1px)',
+                        backgroundSize: '10% 10%',
+                      }}
+                    >
+                      {joystickEnabled && (
+                        <div
+                          onPointerDown={handlePointerDownJoystick}
                           onPointerMove={handlePointerMove}
                           onPointerUp={handlePointerUp}
                           onPointerCancel={handlePointerUp}
                           style={{
-                            left: `${btn.x * 100}%`,
-                            top: `${btn.y * 100}%`,
-                            width: `${btn.width * 100}%`,
-                            height: `${btn.height * 100}%`,
-                            opacity: btn.opacity,
+                            left: `${joystickX * 100}%`,
+                            top: `${joystickY * 100}%`,
+                            width: `${joystickSize * 100}%`,
+                            aspectRatio: '1 / 1',
+                            opacity: controlsVisible ? overlayOpacity : 0.25,
                           }}
-                          className={`absolute flex cursor-grab flex-col items-center justify-center rounded-lg border font-mono text-[11px] font-semibold select-none active:cursor-grabbing ${
-                            isSelected
-                              ? 'border-purple-400 bg-purple-500/35 text-white'
-                              : 'border-white/25 bg-[#191e36]/80 text-slate-100'
-                          }`}
+                          className="absolute flex cursor-grab items-center justify-center rounded-full border-2 border-purple-400/80 bg-[#121629]/75 select-none active:cursor-grabbing"
                         >
-                          <span>{btn.label}</span>
-                          {btn.toggleable && (
-                            <span className="text-[9px] font-normal text-purple-200">TGL</span>
-                          )}
-                        </button>
-                      );
-                    })}
+                          <div className="flex h-[36%] w-[36%] items-center justify-center rounded-full bg-[var(--nx-accent)] font-mono text-[10px] font-bold text-white">
+                            STICK
+                          </div>
+                        </div>
+                      )}
+                      {buttons.map((btn) => {
+                        const isSelected = btn.id === selected?.id;
+                        const isPad = btn.type === 'mouse_move' || btn.binding === 'MOUSE_MOVE';
+                        return (
+                          <button
+                            key={btn.id}
+                            type="button"
+                            onPointerDown={(e) => handlePointerDownButton(e, btn)}
+                            onPointerMove={handlePointerMove}
+                            onPointerUp={handlePointerUp}
+                            onPointerCancel={handlePointerUp}
+                            style={{
+                              left: `${btn.x * 100}%`,
+                              top: `${btn.y * 100}%`,
+                              width: `${btn.width * 100}%`,
+                              height: `${btn.height * 100}%`,
+                              opacity: controlsVisible ? btn.opacity * overlayOpacity : 0.2,
+                            }}
+                            className={`absolute flex cursor-grab flex-col items-center justify-center rounded-lg border font-mono font-semibold select-none active:cursor-grabbing ${
+                              isPad
+                                ? isSelected
+                                  ? 'border-dashed border-sky-300 bg-sky-500/25 text-[10px] text-sky-100'
+                                  : 'border-dashed border-sky-400/60 bg-sky-950/30 text-[10px] text-sky-200/80'
+                                : isSelected
+                                  ? 'border-purple-400 bg-purple-500/35 text-[11px] text-white'
+                                  : 'border-white/25 bg-[#191e36]/80 text-[11px] text-slate-100'
+                            }`}
+                          >
+                            <span>{btn.label}</span>
+                            {btn.toggleable && (
+                              <span className="text-[9px] font-normal text-purple-200">TGL</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="text-[11px] nx-tabular text-slate-300">
+                        Overlay Opacity ({Math.round(overlayOpacity * 100)}%)
+                      </label>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={1.0}
+                        step={0.05}
+                        value={overlayOpacity}
+                        onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+                        className="mt-1.5 w-full accent-purple-500"
+                      />
+                    </div>
                     <div>
                       <label className="text-[11px] nx-tabular text-slate-300">
                         Mouse Sensitivity ({mouseSensitivity.toFixed(1)}x)
@@ -787,15 +994,24 @@ export function ControlsConfigView({
                         className="mt-1.5 w-full accent-purple-500"
                       />
                     </div>
-                    <div className="flex flex-col justify-center gap-1.5 text-xs text-slate-200">
+                    <div className="flex flex-col justify-center gap-1 text-[11px] text-slate-200">
                       <label className="inline-flex cursor-pointer items-center gap-2">
                         <input
                           type="checkbox"
-                          checked={joystickEnabled}
-                          onChange={(e) => setJoystickEnabled(e.target.checked)}
+                          checked={controlsVisible}
+                          onChange={(e) => setControlsVisible(e.target.checked)}
                           className="h-3.5 w-3.5 accent-purple-500"
                         />
-                        Show joystick
+                        Overlay visible
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={mouseCaptureDefault}
+                          onChange={(e) => setMouseCaptureDefault(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-purple-500"
+                        />
+                        Mouse captured
                       </label>
                       <label className="inline-flex cursor-pointer items-center gap-2">
                         <input
@@ -853,8 +1069,8 @@ export function ControlsConfigView({
                           </label>
                           <input
                             type="range"
-                            min={0.05}
-                            max={0.22}
+                            min={0.04}
+                            max={selected.type === 'mouse_move' || selected.binding === 'MOUSE_MOVE' ? 0.65 : 0.45}
                             step={0.01}
                             value={selected.width}
                             onChange={(e) => updateSelected({ width: Number(e.target.value) })}
@@ -867,8 +1083,8 @@ export function ControlsConfigView({
                           </label>
                           <input
                             type="range"
-                            min={0.08}
-                            max={0.28}
+                            min={0.05}
+                            max={selected.type === 'mouse_move' || selected.binding === 'MOUSE_MOVE' ? 0.65 : 0.45}
                             step={0.01}
                             value={selected.height}
                             onChange={(e) => updateSelected({ height: Number(e.target.value) })}
