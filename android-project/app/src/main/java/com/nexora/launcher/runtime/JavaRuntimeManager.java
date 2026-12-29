@@ -69,6 +69,30 @@ public class JavaRuntimeManager {
         return false;
     }
 
+    public static String[] getRequiredRuntimeFiles(int javaMajor, String abi) {
+        if (javaMajor == 8) {
+            if ("arm64-v8a".equals(abi)) {
+                return new String[]{
+                        "bin/java",
+                        "lib/aarch64/jli/libjli.so",
+                        "lib/aarch64/server/libjvm.so"
+                };
+            }
+            if ("armeabi-v7a".equals(abi)) {
+                return new String[]{
+                        "bin/java",
+                        "lib/aarch32/jli/libjli.so",
+                        "lib/aarch32/client/libjvm.so"
+                };
+            }
+        }
+        return new String[]{
+                "bin/java",
+                "lib/libjli.so",
+                AbiDetector.getJvmLibSubpath(abi)
+        };
+    }
+
     public boolean isRuntimeComplete(int javaMajor) {
         String abi = getPrimaryAbi();
         if (!isJavaSupportedOnAbi(javaMajor, abi)) {
@@ -76,22 +100,19 @@ public class JavaRuntimeManager {
         }
         File dir = getRuntimeDir(javaMajor);
         if (!dir.exists()) return false;
-        File javaBin = new File(dir, "bin/java");
-        File jvmLib = new File(dir, AbiDetector.getJvmLibSubpath(abi));
-        File jliLib = new File(dir, "lib/libjli.so");
-        return javaBin.exists() && jvmLib.exists() && jliLib.exists();
+        for (String rel : getRequiredRuntimeFiles(javaMajor, abi)) {
+            if (!new File(dir, rel).exists()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public List<String> getMissingRuntimeFiles(int javaMajor) {
         List<String> missing = new ArrayList<>();
         String abi = getPrimaryAbi();
         File dir = getRuntimeDir(javaMajor);
-        String[] required = new String[]{
-                "bin/java",
-                "lib/libjli.so",
-                AbiDetector.getJvmLibSubpath(abi)
-        };
-        for (String rel : required) {
+        for (String rel : getRequiredRuntimeFiles(javaMajor, abi)) {
             File f = new File(dir, rel);
             if (!f.exists()) {
                 missing.add("jre-" + javaMajor + "-" + abi + "/" + rel);

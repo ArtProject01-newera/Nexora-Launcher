@@ -1,0 +1,322 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-29",
+  "notes": "Verified official HTTPS binary sources for NEXORA Launcher. No credentials, placeholder URLs, or empty archives. Components without a verified standalone official archive are marked blocked and require local packaging.",
+  "components": [
+    {
+      "id": "java_8",
+      "name": "Java Runtime 8",
+      "version": "download_jre8 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre8-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre8/jre8-android-arm64.tar.xz",
+      "sha256": "9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d",
+      "sizeBytes": 28026736,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/aarch64/jli/libjli.so",
+        "lib/aarch64/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 8, GPL-2.0+CE)"
+    },
+    {
+      "id": "java_8",
+      "name": "Java Runtime 8",
+      "version": "download_jre8 (2026-04-04)",
+      "supportedAbi": "armeabi-v7a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre8-android-arm.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre8/jre8-android-arm.tar.xz",
+      "sha256": "9dbee3b09af5f170e2ed9dd596bc81d0e573c88f8bf760c59c8fadbb9073d1e7",
+      "sizeBytes": 27035664,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/aarch32/jli/libjli.so",
+        "lib/aarch32/client/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF32 ARM Android OpenJDK 8, GPL-2.0+CE)"
+    },
+    {
+      "id": "java_17",
+      "name": "Java Runtime 17",
+      "version": "download_jre17 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre17-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre17/jre17-android-arm64.tar.xz",
+      "sha256": "e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091",
+      "sizeBytes": 26900804,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 17, GPL-2.0+CE)"
+    },
+    {
+      "id": "java_17",
+      "name": "Java Runtime 17",
+      "version": "download_jre17 (2026-04-04)",
+      "supportedAbi": "armeabi-v7a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre17-android-arm.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre17/jre17-android-arm.tar.xz",
+      "sha256": "4a9134f1ebf6340dd855805d351712462cddab6f3c2684da7e7da10ccf06648d",
+      "sizeBytes": 25001168,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/client/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF32 ARM Android OpenJDK 17, GPL-2.0+CE)"
+    },
+    {
+      "id": "java_21",
+      "name": "Java Runtime 21",
+      "version": "download_jre21 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre21-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre21/jre21-android-arm64.tar.xz",
+      "sha256": "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe",
+      "sizeBytes": 28675516,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 21, GPL-2.0+CE)"
+    },
+    {
+      "id": "java_25",
+      "name": "Java Runtime 25",
+      "version": "download_jre25 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre25-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre25/jre25-android-arm64.tar.xz",
+      "sha256": "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37",
+      "sizeBytes": 38031580,
+      "mandatory": false,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 25 optional, GPL-2.0+CE)"
+    },
+    {
+      "id": "caciocavallo",
+      "name": "CacioCavallo",
+      "version": "1.10-androidnw / 1.18-tta (commit b0c24f8b)",
+      "supportedAbi": "all",
+      "archiveFormat": "multi-jar",
+      "archiveName": "caciocavallo.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "ResConfHack.jar",
+        "cacio-androidnw-1.10-SNAPSHOT.jar",
+        "cacio-shared-1.10-SNAPSHOT.jar",
+        "caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+        "caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar"
+      ],
+      "artifacts": [
+        {
+          "fileName": "ResConfHack.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/ResConfHack.jar",
+          "sha256": "9b9e0df90d3555dfbe12b01f5fe0ec4f68ae116a35bc1d0c5a1ba327dd6e2d26",
+          "sizeBytes": 12329
+        },
+        {
+          "fileName": "cacio-androidnw-1.10-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-androidnw-1.10-SNAPSHOT.jar",
+          "sha256": "6d7ff7a7c80f4a4412e8a5dea5ae6bf218985dab56b4ac61f32e39579de28633",
+          "sizeBytes": 45072
+        },
+        {
+          "fileName": "cacio-shared-1.10-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-shared-1.10-SNAPSHOT.jar",
+          "sha256": "13c8021c04d471ba4a37c9d6e02594abccbb8aae0db2d0fa656a9204c90ecdbf",
+          "sizeBytes": 102755
+        },
+        {
+          "fileName": "caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+          "sha256": "4dcbf69d8d70b27c9cb2f88dcea6f94b6eeb6d89c7282bf72d449e91fc61e63f",
+          "sizeBytes": 101584
+        },
+        {
+          "fileName": "caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+          "sha256": "0e7ffac3e7245e6894547080b1da9e9a6c8ec953c103813e24ab8be478d5c504",
+          "sizeBytes": 48586
+        }
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/Amethyst-Android pinned commit b0c24f8b7646aeda6dba23bdbb1c71d778ef904f"
+    },
+    {
+      "id": "lwjgl",
+      "name": "LWJGL",
+      "version": "3.3.3 (commit b0c24f8b)",
+      "supportedAbi": "all",
+      "archiveFormat": "multi-jar",
+      "archiveName": "lwjgl.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "lwjgl.jar",
+        "lwjgl-3.3.3-merged-modules.jar",
+        "lwjgl-openal.jar",
+        "lwjgl-stb.jar",
+        "lwjgl-freetype.jar",
+        "lwjgl-lwjglx.jar"
+      ],
+      "artifacts": [
+        {
+          "fileName": "lwjgl.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl.jar",
+          "sha256": "c26bc7db30a3414d907530eb3128c582612c10674328408e560feb5444ceefd1",
+          "sizeBytes": 793777
+        },
+        {
+          "fileName": "lwjgl-3.3.3-merged-modules.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-3.3.3-merged-modules.jar",
+          "sha256": "0a97734791d9ccff1ac86db466f6aeabcf98189f9f17408b376163b63fb478ba",
+          "sizeBytes": 1081868
+        },
+        {
+          "fileName": "lwjgl-openal.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-openal.jar",
+          "sha256": "59dc4101e511eaacba1a38697b40925c7087d397fbe8d05f46b17e9eaee69e51",
+          "sizeBytes": 109538
+        },
+        {
+          "fileName": "lwjgl-stb.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-stb.jar",
+          "sha256": "7a8145cadeee92d682515c8a37d561ed594026fa9d83a6b033eeaec4a587a010",
+          "sizeBytes": 115903
+        },
+        {
+          "fileName": "lwjgl-freetype.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-freetype.jar",
+          "sha256": "a9c05ef1df10e6a5b539a64bff5532fcf1d95c699e62978ae645ccc674de6864",
+          "sizeBytes": 451815
+        },
+        {
+          "fileName": "lwjgl-lwjglx.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-lwjglx.jar",
+          "sha256": "994df565b4439c75a984b95dd4bd30486448914419e3dbd2de37c9be76431b98",
+          "sizeBytes": 237225
+        }
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/Amethyst-Android Android-patched LWJGL 3.3.3 JAR bundle (BSD-3-Clause)"
+    },
+    {
+      "id": "jna",
+      "name": "JNA",
+      "version": "5.17.0",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "aar",
+      "archiveName": "jna-5.17.0.aar",
+      "downloadUrl": "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.aar",
+      "sha256": "4dbeffffa665d97ad5aa7eee297531d3c841a86716ab7f774fd6956422b3cf38",
+      "sizeBytes": 522249,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "classes.jar",
+        "jni/arm64-v8a/libjnidispatch.so"
+      ],
+      "status": "available",
+      "sourceNote": "Maven Central official JNA Android AAR (ELF64 AArch64 libjnidispatch.so, Apache-2.0/LGPL-2.1)"
+    },
+    {
+      "id": "jna",
+      "name": "JNA",
+      "version": "5.17.0",
+      "supportedAbi": "armeabi-v7a",
+      "archiveFormat": "aar",
+      "archiveName": "jna-5.17.0.aar",
+      "downloadUrl": "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.aar",
+      "sha256": "4dbeffffa665d97ad5aa7eee297531d3c841a86716ab7f774fd6956422b3cf38",
+      "sizeBytes": 522249,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "classes.jar",
+        "jni/armeabi-v7a/libjnidispatch.so"
+      ],
+      "status": "available",
+      "sourceNote": "Maven Central official JNA Android AAR (ELF32 ARM libjnidispatch.so, Apache-2.0/LGPL-2.1)"
+    },
+    {
+      "id": "native_libs",
+      "name": "Native Libraries",
+      "version": "unreleased",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "zip",
+      "archiveName": "native-libs-arm64-v8a.zip",
+      "downloadUrl": "",
+      "sha256": "",
+      "sizeBytes": 0,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [],
+      "status": "blocked",
+      "sourceNote": "BLOCKED: No standalone official ARM64 native-libs ZIP published; upstream ships GL4ES/OpenAL/LWJGL .so inside Amethyst.apk. Bundle native-libs-arm64-v8a.zip locally or publish an official NEXORA release archive."
+    },
+    {
+      "id": "native_libs",
+      "name": "Native Libraries",
+      "version": "unreleased",
+      "supportedAbi": "armeabi-v7a",
+      "archiveFormat": "zip",
+      "archiveName": "native-libs-armeabi-v7a.zip",
+      "downloadUrl": "",
+      "sha256": "",
+      "sizeBytes": 0,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [],
+      "status": "blocked",
+      "sourceNote": "BLOCKED: No standalone official ARMv7 native-libs ZIP published; upstream ships GL4ES/OpenAL/LWJGL .so inside Amethyst.apk. Bundle native-libs-armeabi-v7a.zip locally or publish an official NEXORA release archive."
+    },
+    {
+      "id": "launcher_components",
+      "name": "Launcher Components",
+      "version": "unreleased",
+      "supportedAbi": "all",
+      "archiveFormat": "zip",
+      "archiveName": "launcher-components.zip",
+      "downloadUrl": "",
+      "sha256": "",
+      "sizeBytes": 0,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [],
+      "status": "blocked",
+      "sourceNote": "BLOCKED: No standalone official NEXORA launcher-components.zip published yet. Bundle launcher-components.zip locally or publish it in an official NEXORA release."
+    }
+  ]
+}

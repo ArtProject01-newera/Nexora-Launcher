@@ -1,31 +1,26 @@
-# NEXORA Local Component Packages
+# NEXORA Hybrid Component Packages
 
-Place verified offline component archives in this directory before building the APK,
-or copy them to `<app-external-files>/component_packages/` on the Android device.
+NEXORA Launcher now uses a **Hybrid Component Installer** (Online + Offline):
 
-**NEXORA Component Installer NEVER downloads binaries automatically.**
+1. Restores already-installed components verified by `.nexora_installed.json` receipts and required files under `context.getFilesDir()`.
+2. Checks local archives inside `assets/components/` or `<app-external-files>/component_packages/`.
+3. For missing archives, reads verified official HTTPS sources from `component_sources.json` and downloads them via `ComponentDownloadManager` with:
+   - HTTPS-only allowlisted upstream hosts
+   - HTTP Range resume via `.part` temporary files
+   - Bounded retries with exponential backoff
+   - Mandatory SHA-256 verification before atomic rename
+   - Safe `.tar.xz`, `.zip`, `.aar`, and multi-JAR extraction with Zip-Slip / Tar-Slip protection
 
-Expected archive filenames (for detected ABI `arm64-v8a` or `armeabi-v7a`):
+## Current Upstream Source Status
 
-- `jre-8-<abi>.zip` — Java Runtime 8 (mandatory)
-- `jre-17-<abi>.zip` — Java Runtime 17 (mandatory)
-- `jre-21-<abi>.zip` — Java Runtime 21 (mandatory on `arm64-v8a`)
-- `jre-25-<abi>.zip` — Java Runtime 25 (optional on `arm64-v8a`)
-- `caciocavallo.zip` — CacioCavallo AWT/GUI backend (mandatory)
-- `lwjgl.zip` — LWJGL 3 graphics & input jars/natives (mandatory)
-- `jna.zip` — JNA Android bridge (mandatory)
-- `native-libs-<abi>.zip` — Pojav-compatible native `.so` libraries for device ABI (mandatory)
-- `launcher-components.zip` — Core NEXORA launcher runtime helpers (mandatory)
-
-Optional SHA-256 verification manifest (`components_manifest.json`):
-
-```json
-{
-  "components": {
-    "lwjgl.zip": {
-      "sha256": "<64-char-lowercase-hex>",
-      "requiredFiles": ["lwjgl.jar"]
-    }
-  }
-}
-```
+- **Automatic Download Ready (Verified HTTPS + SHA-256)**:
+  - `java_8` (`arm64-v8a`, `armeabi-v7a`) — AngelAuraMC/angelauramc-openjdk-build
+  - `java_17` (`arm64-v8a`, `armeabi-v7a`) — AngelAuraMC/angelauramc-openjdk-build
+  - `java_21` (`arm64-v8a` only) — AngelAuraMC/angelauramc-openjdk-build
+  - `java_25` (`arm64-v8a` optional) — AngelAuraMC/angelauramc-openjdk-build
+  - `caciocavallo` (`1.10-androidnw` / `1.18-tta`) — AngelAuraMC/Amethyst-Android (pinned commit)
+  - `lwjgl` (`3.3.3` Android-patched JAR bundle) — AngelAuraMC/Amethyst-Android (pinned commit)
+  - `jna` (`5.17.0` Android AAR) — Maven Central
+- **Blocked (Require Local Archive or Official NEXORA Release ZIP)**:
+  - `native-libs-arm64-v8a.zip` / `native-libs-armeabi-v7a.zip`
+  - `launcher-components.zip`

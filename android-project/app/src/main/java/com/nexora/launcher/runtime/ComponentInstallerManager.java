@@ -2,11 +2,21 @@ package com.nexora.launcher.runtime;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
+import android.os.Build;
+import android.system.Os;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -26,29 +36,42 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Local-only offline Component Installer engine for NEXORA Launcher.
+ * Hybrid (Online + Offline) Component Installer engine for NEXORA Launcher.
  *
- * Guarantees:
- * - Zero automatic network downloads.
- * - Discovers bundled packages strictly inside APK assets/components/ or local
- *   app-scoped component_packages/ directories.
- * - Extracts ZIP archives safely into internal storage with Zip-Slip path validation.
- * - Verifies integrity (optional SHA-256 from components_manifest.json + required files).
- * - Never reinstalls components that are already installed and pass integrity verification.
- * - Auto-detects ARM64 (arm64-v8a) and ARMv7 (armeabi-v7a) via AbiDetector.
+ * Workflow:
+ * 1. Detect device ABI (arm64-v8a / armeabi-v7a).
+ * 2. Restore already-installed components verified by receipt + required files.
+ * 3. Detect local archives (APK assets/components/, external/internal component_packages/).
+ * 4. For missing archives, resolve verified HTTPS sources from component_sources.json.
+ * 5. Download missing components with ComponentDownloadManager (resumable .part + retries).
+ * 6. Verify SHA-256 before atomic move and extraction.
+ * 7. Extract .zip/.aar/.tar.xz or copy multi-JAR bundles with Zip-Slip / Tar-Slip protection.
+ * 8. Verify all required files (including POSIX executable bit on bin/java).
+ * 9. Persist installation receipt (.nexora_installed.json) under context.getFilesDir().
+ *
+ * Honest guarantees:
+ * - Zero fake URLs, zero empty placeholder ZIPs, zero wrong-ABI runtime installs.
+ * - Components lacking a verified standalone official archive stay NOT_AVAILABLE / BLOCKED
+ *   unless provided locally.
  */
 public class ComponentInstallerManager {
 
     public static final String ASSET_DIR = "components";
     public static final String MANIFEST_FILE = "components_manifest.json";
+    public static final String SOURCES_MANIFEST_FILE = ComponentDownloadManifest.MANIFEST_FILE;
     public static final String RECEIPT_FILE = ".nexora_installed.json";
 
     public enum Status {
+        NOT_AVAILABLE,
+        READY_TO_DOWNLOAD,
         WAITING,
+        DOWNLOADING,
+        VERIFYING,
         INSTALLING,
         INSTALLED,
         FAILED
@@ -58,7 +81,9 @@ public class ComponentInstallerManager {
         NONE,
         APK_ASSET,
         EXTERNAL_LOCAL,
-        INTERNAL_LOCAL
+        INTERNAL_LOCAL,
+        REMOTE_DOWNLOAD,
+        BLOCKED_NO_SOURCE
     }
 
     public static class ComponentSpec {
@@ -100,27 +125,56 @@ public class ComponentInstallerManager {
         public Status status;
         public SourceKind sourceKind;
         public String detail;
+        public String version;
         public int progressPercent;
+        public int downloadPercent;
+        public long downloadedBytes;
+        public long speedBytesPerSec;
         public long packageSizeBytes;
         public String expectedSha256;
+        public String sourceNote;
+        public boolean hasResumablePart;
 
         public ComponentState(ComponentSpec spec) {
             this.spec = spec;
             this.status = Status.WAITING;
             this.sourceKind = SourceKind.NONE;
             this.detail = "Menunggu pemasangan";
+            this.version = "";
             this.progressPercent = 0;
+            this.downloadPercent = 0;
+            this.downloadedBytes = 0L;
+            this.speedBytesPerSec = 0L;
             this.packageSizeBytes = -1L;
             this.expectedSha256 = null;
+            this.sourceNote = "";
+            this.hasResumablePart = false;
         }
 
         public boolean isPackageAvailable() {
-            return sourceKind != SourceKind.NONE;
+            return sourceKind == SourceKind.APK_ASSET
+                    || sourceKind == SourceKind.EXTERNAL_LOCAL
+                    || sourceKind == SourceKind.INTERNAL_LOCAL
+                    || sourceKind == SourceKind.REMOTE_DOWNLOAD;
+        }
+
+        public boolean isLocalArchive() {
+            return sourceKind == SourceKind.APK_ASSET
+                    || sourceKind == SourceKind.EXTERNAL_LOCAL
+                    || sourceKind == SourceKind.INTERNAL_LOCAL;
+        }
+
+        public boolean isRemoteDownload() {
+            return sourceKind == SourceKind.REMOTE_DOWNLOAD;
+        }
+
+        public boolean isBlocked() {
+            return sourceKind == SourceKind.BLOCKED_NO_SOURCE;
         }
     }
 
     public interface InstallListener {
-        void onStateUpdated(List<ComponentState> states, int overallPercent, String message);
+        void onStateUpdated(List<ComponentState> states, int downloadPercent, int overallPercent, String message);
         void onFinished(List<ComponentState> states, boolean allSucceeded, String message);
     }
 
@@ -131,6 +185,7 @@ public class ComponentInstallerManager {
 
     private static class InstallReceipt {
         String componentId;
+        String version;
         String archiveName;
         String abi;
         String sha256;
@@ -141,26 +196,48 @@ public class ComponentInstallerManager {
 
     private final Context context;
     private final String detectedAbi;
+    private final int androidApiLevel;
     private final File filesDir;
     private final File componentsRoot;
     private final File runtimesRoot;
+    private final File downloadsRoot;
+    private final File manifestsRoot;
     private final File internalPkgDir;
     private final File externalPkgDir;
+    private final ComponentDownloadManager downloadManager;
     private final Gson gson = new Gson();
     private final Map<String, ManifestEntry> manifestEntries = new HashMap<>();
+    private Map<String, ComponentDownloadManifest.ManifestComponent> remoteSources = new HashMap<>();
+    private AtomicBoolean activeCancelFlag = new AtomicBoolean(false);
 
     public ComponentInstallerManager(Context context) {
         this.context = context.getApplicationContext();
         String flavorAbi = com.nexora.launcher.BuildConfig.TARGET_ABI;
-        String deviceAbi = AbiDetector.detect(this.context).primaryAbi;
-        this.detectedAbi = (flavorAbi != null && !flavorAbi.isEmpty()) ? flavorAbi : deviceAbi;
+        AbiDetector.DeviceCapabilities caps = AbiDetector.detect(this.context);
+        this.detectedAbi = (flavorAbi != null && !flavorAbi.isEmpty()) ? flavorAbi : caps.primaryAbi;
+        this.androidApiLevel = caps.androidApiLevel;
         this.filesDir = this.context.getFilesDir();
         this.componentsRoot = new File(this.filesDir, "components");
         this.runtimesRoot = new File(this.filesDir, "runtimes");
+        this.downloadsRoot = new File(this.filesDir, "component_downloads");
+        this.manifestsRoot = new File(this.filesDir, "component_manifests");
         this.internalPkgDir = new File(this.filesDir, "component_packages");
         File ext = this.context.getExternalFilesDir("component_packages");
         this.externalPkgDir = ext != null ? ext : this.internalPkgDir;
+        this.downloadManager = new ComponentDownloadManager(this.context);
+        ensureStorageDirs();
         loadManifest();
+        loadSourcesManifest();
+    }
+
+    private void ensureStorageDirs() {
+        File[] dirs = new File[]{componentsRoot, runtimesRoot, downloadsRoot, manifestsRoot, internalPkgDir};
+        for (File d : dirs) {
+            if (!d.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                d.mkdirs();
+            }
+        }
     }
 
     public String getDetectedAbi() {
@@ -177,64 +254,93 @@ public class ComponentInstallerManager {
         return externalPkgDir;
     }
 
+    public File getDownloadsDirectory() {
+        return downloadsRoot;
+    }
+
+    public void cancelActiveOperation() {
+        activeCancelFlag.set(true);
+    }
+
+    public boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                return caps != null
+                        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            } else {
+                //noinspection deprecation
+                NetworkInfo info = cm.getActiveNetworkInfo();
+                //noinspection deprecation
+                return info != null && info.isConnected();
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     /**
      * Pure static catalog helper (testable on JVM without Android Context).
+     * ARMv7 never marks Java 21 or Java 25 as supported or mandatory.
      */
     public static List<ComponentSpec> buildCatalogForAbi(String abi) {
         boolean isArm64 = "arm64-v8a".equals(abi);
         boolean isArmV7 = "armeabi-v7a".equals(abi);
         boolean supportedAbi = isArm64 || isArmV7;
-        String jvmSub = AbiDetector.getJvmLibSubpath(abi);
 
         List<ComponentSpec> list = new ArrayList<>();
         list.add(new ComponentSpec(
                 "java_8",
                 "Java Runtime 8",
-                "Runtime Java 8 untuk Minecraft",
+                "Runtime Java 8 untuk Minecraft 1.16 ke bawah",
                 "jre-8-" + abi + ".zip",
                 "runtimes/jre-8-" + abi,
                 supportedAbi,
                 JavaRuntimeManager.isJavaSupportedOnAbi(8, abi),
                 8,
-                Arrays.asList("bin/java", "lib/libjli.so", jvmSub)
+                Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(8, abi))
         ));
         list.add(new ComponentSpec(
                 "java_17",
                 "Java Runtime 17",
-                "Runtime Java 17 untuk Minecraft",
+                "Runtime Java 17 untuk Minecraft 1.17 – 1.20.4",
                 "jre-17-" + abi + ".zip",
                 "runtimes/jre-17-" + abi,
                 supportedAbi,
                 JavaRuntimeManager.isJavaSupportedOnAbi(17, abi),
                 17,
-                Arrays.asList("bin/java", "lib/libjli.so", jvmSub)
+                Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(17, abi))
         ));
         list.add(new ComponentSpec(
                 "java_21",
                 "Java Runtime 21",
-                "Runtime Java 21 untuk Minecraft",
+                "Runtime Java 21 untuk Minecraft 1.20.5+ (ARM64)",
                 "jre-21-" + abi + ".zip",
                 "runtimes/jre-21-" + abi,
                 isArm64,
                 JavaRuntimeManager.isJavaSupportedOnAbi(21, abi),
                 21,
-                Arrays.asList("bin/java", "lib/libjli.so", jvmSub)
+                Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(21, abi))
         ));
         list.add(new ComponentSpec(
                 "java_25",
                 "Java Runtime 25",
-                "Runtime Java 25 untuk Minecraft",
+                "Runtime Java 25 opsional (ARM64)",
                 "jre-25-" + abi + ".zip",
                 "runtimes/jre-25-" + abi,
-                false, // Optional modern runtime when bundled for ARM64
+                false,
                 JavaRuntimeManager.isJavaSupportedOnAbi(25, abi),
                 25,
-                Arrays.asList("bin/java", "lib/libjli.so", jvmSub)
+                Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(25, abi))
         ));
         list.add(new ComponentSpec(
                 "caciocavallo",
                 "CacioCavallo",
-                "Backend GUI untuk Java",
+                "Backend GUI AWT untuk Java di Android",
                 "caciocavallo.zip",
                 "components/caciocavallo",
                 true,
@@ -245,7 +351,7 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "lwjgl",
                 "LWJGL",
-                "Library grafis dan input",
+                "Library grafis dan input LWJGL 3",
                 "lwjgl.zip",
                 "components/lwjgl",
                 true,
@@ -256,7 +362,7 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "jna",
                 "JNA",
-                "Akses fungsi sistem Android",
+                "Akses fungsi native sistem Android",
                 "jna.zip",
                 "components/jna",
                 true,
@@ -266,8 +372,8 @@ public class ComponentInstallerManager {
         ));
         list.add(new ComponentSpec(
                 "native_libs",
-                "Native Libraries (ARM64 & ARMv7)",
-                "Library native untuk perangkat Anda",
+                "Native Libraries (" + (isArm64 ? "ARM64" : (isArmV7 ? "ARMv7" : abi)) + ")",
+                "Library native GL4ES / OpenAL / LWJGL .so",
                 "native-libs-" + abi + ".zip",
                 "components/native-libs-" + abi,
                 supportedAbi,
@@ -278,7 +384,7 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "launcher_components",
                 "Launcher Components",
-                "Komponen utama NEXORA Launcher",
+                "Komponen inti NEXORA Launcher",
                 "launcher-components.zip",
                 "components/launcher-components",
                 true,
@@ -290,15 +396,16 @@ public class ComponentInstallerManager {
     }
 
     /**
-     * Pure static guard: PASANG button is ONLY enabled when every mandatory component
-     * is either already validly installed OR has its local archive available, and at least
-     * one available component still needs installation.
+     * Enables install button when:
+     * - No active download/verify/install is in progress.
+     * - All mandatory supported components are either INSTALLED or have a valid local/remote source.
+     * - At least one supported component still needs installation.
      */
     public static boolean canStartInstall(List<ComponentState> states) {
         if (states == null || states.isEmpty()) return false;
         boolean hasPendingInstall = false;
         for (ComponentState st : states) {
-            if (st.status == Status.INSTALLING) {
+            if (isBusyStatus(st.status)) {
                 return false;
             }
             if (st.status == Status.INSTALLED) {
@@ -315,8 +422,71 @@ public class ComponentInstallerManager {
     }
 
     /**
-     * Pure static Zip-Slip protection check used before creating any extracted file.
+     * Hybrid partial install check: returns true when at least one pending supported component
+     * can be downloaded or installed (even if some separate components remain blocked).
      */
+    public static boolean hasAnyActionableComponent(List<ComponentState> states) {
+        if (states == null || states.isEmpty()) return false;
+        for (ComponentState st : states) {
+            if (isBusyStatus(st.status)) return false;
+        }
+        for (ComponentState st : states) {
+            if (st.spec.supportedOnAbi && st.status != Status.INSTALLED && st.isPackageAvailable()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isBusyStatus(Status status) {
+        return status == Status.DOWNLOADING
+                || status == Status.VERIFYING
+                || status == Status.INSTALLING;
+    }
+
+    public static boolean areAllMandatoryInstalled(List<ComponentState> states) {
+        if (states == null || states.isEmpty()) return false;
+        boolean sawMandatory = false;
+        for (ComponentState st : states) {
+            if (st.spec.supportedOnAbi && st.spec.mandatory) {
+                sawMandatory = true;
+                if (st.status != Status.INSTALLED) {
+                    return false;
+                }
+            }
+        }
+        return sawMandatory;
+    }
+
+    public static int countInstalled(List<ComponentState> states) {
+        if (states == null) return 0;
+        int count = 0;
+        for (ComponentState st : states) {
+            if (st.spec.supportedOnAbi && st.status == Status.INSTALLED) count++;
+        }
+        return count;
+    }
+
+    public static int countSupported(List<ComponentState> states) {
+        if (states == null) return 0;
+        int count = 0;
+        for (ComponentState st : states) {
+            if (st.spec.supportedOnAbi) count++;
+        }
+        return count;
+    }
+
+    public static long getTotalDownloadBytes(List<ComponentState> states) {
+        if (states == null) return 0L;
+        long total = 0L;
+        for (ComponentState st : states) {
+            if (st.spec.supportedOnAbi && st.status != Status.INSTALLED && st.isRemoteDownload() && st.packageSizeBytes > 0) {
+                total += st.packageSizeBytes;
+            }
+        }
+        return total;
+    }
+
     public static boolean isSafeZipTarget(File targetRoot, File destFile) throws IOException {
         String rootCanonical = targetRoot.getCanonicalPath();
         String destCanonical = destFile.getCanonicalPath();
@@ -333,6 +503,7 @@ public class ComponentInstallerManager {
     }
 
     public List<ComponentState> inspectAll() {
+        boolean online = isNetworkAvailable();
         List<ComponentSpec> specs = buildCatalogForAbi(detectedAbi);
         List<ComponentState> states = new ArrayList<>();
         for (ComponentSpec spec : specs) {
@@ -341,30 +512,73 @@ public class ComponentInstallerManager {
             if (me != null) {
                 state.expectedSha256 = me.sha256;
             }
+            ComponentDownloadManifest.ManifestComponent remote = remoteSources.get(spec.id);
+            if (remote != null) {
+                state.version = remote.version != null ? remote.version : "";
+                state.sourceNote = remote.sourceNote != null ? remote.sourceNote : "";
+            }
+
             File targetDir = new File(filesDir, spec.installSubdir);
             if (!spec.supportedOnAbi) {
-                state.status = Status.WAITING;
-                state.detail = "Tidak tersedia untuk " + detectedAbi;
+                state.status = Status.NOT_AVAILABLE;
+                state.sourceKind = SourceKind.BLOCKED_NO_SOURCE;
+                state.detail = "Tidak diperlukan / tidak didukung pada " + detectedAbi;
                 states.add(state);
                 continue;
             }
+
             if (isInstalledAndValid(spec, targetDir)) {
                 state.status = Status.INSTALLED;
                 state.progressPercent = 100;
-                state.detail = "Terpasang & terverifikasi";
+                state.downloadPercent = 100;
+                state.detail = "Terpasang & terverifikasi" + (state.version.isEmpty() ? "" : " · " + state.version);
                 states.add(state);
                 continue;
             }
-            SourceInfo src = findLocalSource(spec.archiveName);
-            state.sourceKind = src.kind;
-            state.packageSizeBytes = src.sizeBytes;
-            if (src.kind == SourceKind.NONE) {
+
+            // 1. Check local archive first (offline-first priority)
+            SourceInfo local = findLocalSource(spec.archiveName);
+            if (local.kind != SourceKind.NONE) {
+                state.sourceKind = local.kind;
+                state.packageSizeBytes = local.sizeBytes;
                 state.status = Status.WAITING;
+                state.detail = "Siap dipasang dari " + formatSourceLabel(local.kind);
+                states.add(state);
+                continue;
+            }
+
+            // 2. Check remote verified manifest source
+            if (remote != null && remote.hasVerifiedDownload()) {
+                state.packageSizeBytes = remote.getTotalDownloadSizeBytes();
+                state.expectedSha256 = remote.sha256 != null && !remote.sha256.isEmpty()
+                        ? remote.sha256
+                        : state.expectedSha256;
+                state.hasResumablePart = hasAnyPartFile(spec.id, remote);
+
+                if (online) {
+                    state.sourceKind = SourceKind.REMOTE_DOWNLOAD;
+                    state.status = Status.READY_TO_DOWNLOAD;
+                    String sizeText = ComponentDownloadManager.formatBytes(state.packageSizeBytes);
+                    state.detail = (state.hasResumablePart ? "Resume tersedia · " : "Siap diunduh · ")
+                            + sizeText + (state.version.isEmpty() ? "" : " · " + state.version);
+                } else {
+                    state.sourceKind = SourceKind.REMOTE_DOWNLOAD;
+                    state.status = Status.NOT_AVAILABLE;
+                    state.detail = "Offline — hubungkan internet untuk mengunduh ("
+                            + ComponentDownloadManager.formatBytes(state.packageSizeBytes) + ")";
+                }
+                states.add(state);
+                continue;
+            }
+
+            // 3. Honest BLOCKED state when neither local archive nor verified remote source exists
+            state.sourceKind = SourceKind.BLOCKED_NO_SOURCE;
+            state.status = Status.NOT_AVAILABLE;
+            if (remote != null && remote.isBlocked() && remote.sourceNote != null && !remote.sourceNote.isEmpty()) {
+                state.detail = remote.sourceNote;
+            } else {
                 state.detail = (spec.mandatory ? "File wajib belum tersedia: " : "Opsional belum tersedia: ")
                         + spec.archiveName;
-            } else {
-                state.status = Status.WAITING;
-                state.detail = "Siap dipasang dari " + formatSourceLabel(src.kind);
             }
             states.add(state);
         }
@@ -384,11 +598,27 @@ public class ComponentInstallerManager {
         return missing;
     }
 
+    public List<String> getBlockedMandatoryComponents(List<ComponentState> states) {
+        List<String> blocked = new ArrayList<>();
+        for (ComponentState st : states) {
+            if (st.status != Status.INSTALLED
+                    && st.spec.mandatory
+                    && st.spec.supportedOnAbi
+                    && st.isBlocked()) {
+                blocked.add(st.spec.name);
+            }
+        }
+        return blocked;
+    }
+
     /**
-     * Installs all pending available components synchronously on the caller's background thread.
-     * Skips components already validly installed.
+     * Downloads (if remote) and installs pending components on the caller's background thread.
+     * Already-installed valid components are never re-downloaded.
      */
     public void installPending(List<ComponentState> states, String onlyComponentId, InstallListener listener) {
+        activeCancelFlag = new AtomicBoolean(false);
+        AtomicBoolean cancelFlag = activeCancelFlag;
+
         int totalToProcess = 0;
         for (ComponentState st : states) {
             boolean matchesFilter = (onlyComponentId == null || onlyComponentId.equals(st.spec.id));
@@ -398,53 +628,111 @@ public class ComponentInstallerManager {
         }
 
         if (totalToProcess == 0) {
-            listener.onFinished(states, false, "Tidak ada paket komponen lokal yang siap dipasang.");
+            listener.onFinished(states, false, "Tidak ada komponen yang siap diunduh atau dipasang.");
             return;
         }
 
         int processed = 0;
         boolean anyFailed = false;
+        boolean cancelled = false;
 
         for (ComponentState st : states) {
+            if (cancelFlag.get()) {
+                cancelled = true;
+                break;
+            }
             boolean matchesFilter = (onlyComponentId == null || onlyComponentId.equals(st.spec.id));
-            if (!matchesFilter) {
+            if (!matchesFilter || st.status == Status.INSTALLED || !st.spec.supportedOnAbi || !st.isPackageAvailable()) {
                 continue;
             }
-            if (st.status == Status.INSTALLED || !st.spec.supportedOnAbi || !st.isPackageAvailable()) {
-                continue;
-            }
-
-            st.status = Status.INSTALLING;
-            st.progressPercent = 0;
-            st.detail = "Memeriksa & mengekstrak " + st.spec.archiveName + "...";
-            listener.onStateUpdated(
-                    states,
-                    computeOverallPercent(states),
-                    "Memasang " + st.spec.name + "..."
-            );
 
             try {
-                installSingleComponent(st, listener, states);
+                if (st.isLocalArchive()) {
+                    st.status = Status.INSTALLING;
+                    st.progressPercent = 10;
+                    st.detail = "Mengekstrak " + st.spec.archiveName + "...";
+                    notifyUpdate(listener, states, "Memasang " + st.spec.name + "...");
+                    installFromLocalArchive(st, listener, states);
+                } else if (st.isRemoteDownload()) {
+                    if (!isNetworkAvailable()) {
+                        throw new IOException("Tidak ada koneksi internet untuk mengunduh " + st.spec.name + ".");
+                    }
+                    installFromRemoteManifest(st, cancelFlag, listener, states);
+                }
+
                 st.status = Status.INSTALLED;
                 st.progressPercent = 100;
-                st.detail = "Terpasang & terverifikasi";
+                st.downloadPercent = 100;
+                st.speedBytesPerSec = 0L;
+                st.hasResumablePart = false;
+                st.detail = "Terpasang & terverifikasi" + (st.version.isEmpty() ? "" : " · " + st.version);
+            } catch (ComponentDownloadManager.DownloadCancelledException ex) {
+                cancelled = true;
+                st.status = Status.READY_TO_DOWNLOAD;
+                st.speedBytesPerSec = 0L;
+                st.hasResumablePart = true;
+                st.detail = "Dijeda — progres disimpan untuk resume.";
+                notifyUpdate(listener, states, ex.getMessage());
+                break;
             } catch (Exception ex) {
                 anyFailed = true;
                 st.status = Status.FAILED;
-                st.detail = "Gagal: " + (ex.getMessage() != null ? ex.getMessage() : "Kesalahan ekstraksi");
+                st.speedBytesPerSec = 0L;
+                st.detail = "Gagal: " + (ex.getMessage() != null ? ex.getMessage() : "Kesalahan instalasi");
             }
             processed++;
-            listener.onStateUpdated(
-                    states,
-                    computeOverallPercent(states),
-                    "Progres: " + processed + "/" + totalToProcess + " komponen diproses"
-            );
+            notifyUpdate(listener, states, "Progres: " + processed + "/" + totalToProcess + " komponen diproses");
         }
 
-        String summary = anyFailed
-                ? "Sebagian komponen gagal dipasang. Gunakan tombol Retry."
-                : "Instalasi komponen selesai dan terverifikasi.";
-        listener.onFinished(states, !anyFailed, summary);
+        if (cancelled) {
+            listener.onFinished(states, false, "Download dijeda. Tekan DOWNLOAD & INSTALL untuk melanjutkan.");
+            return;
+        }
+        List<String> blocked = getBlockedMandatoryComponents(states);
+        String summary;
+        if (anyFailed) {
+            summary = "Sebagian komponen gagal diproses. Gunakan tombol Retry.";
+        } else if (!blocked.isEmpty()) {
+            summary = "Komponen online terpasang. " + blocked.size()
+                    + " komponen wajib masih memerlukan arsip lokal.";
+        } else {
+            summary = "Semua komponen berhasil dipasang & terverifikasi.";
+        }
+        listener.onFinished(states, !anyFailed && blocked.isEmpty(), summary);
+    }
+
+    private void notifyUpdate(InstallListener listener, List<ComponentState> states, String message) {
+        if (listener != null) {
+            listener.onStateUpdated(
+                    states,
+                    computeDownloadPercent(states),
+                    computeOverallPercent(states),
+                    message
+            );
+        }
+    }
+
+    public static int computeDownloadPercent(List<ComponentState> states) {
+        if (states == null || states.isEmpty()) return 0;
+        long totalBytes = 0L;
+        long doneBytes = 0L;
+        for (ComponentState st : states) {
+            if (!st.spec.supportedOnAbi || (!st.isRemoteDownload() && st.status != Status.INSTALLED)) {
+                continue;
+            }
+            long sz = st.packageSizeBytes > 0 ? st.packageSizeBytes : 0L;
+            if (sz == 0L) continue;
+            totalBytes += sz;
+            if (st.status == Status.INSTALLED || st.status == Status.VERIFYING || st.status == Status.INSTALLING) {
+                doneBytes += sz;
+            } else if (st.status == Status.DOWNLOADING) {
+                doneBytes += Math.min(sz, Math.max(0L, st.downloadedBytes));
+            }
+        }
+        if (totalBytes == 0L) {
+            return areAllMandatoryInstalled(states) ? 100 : 0;
+        }
+        return (int) Math.min(100L, Math.round((doneBytes * 100.0) / totalBytes));
     }
 
     public static int computeOverallPercent(List<ComponentState> states) {
@@ -456,12 +744,166 @@ public class ComponentInstallerManager {
             if (!st.spec.mandatory && !st.isPackageAvailable() && st.status != Status.INSTALLED) continue;
             counted++;
             if (st.status == Status.INSTALLED) sum += 100;
-            else if (st.status == Status.INSTALLING) sum += Math.max(0, Math.min(99, st.progressPercent));
+            else if (st.status == Status.INSTALLING) sum += 70 + Math.round((Math.max(0, Math.min(100, st.progressPercent)) * 29f) / 100f);
+            else if (st.status == Status.VERIFYING) sum += 65;
+            else if (st.status == Status.DOWNLOADING) sum += Math.round((Math.max(0, Math.min(100, st.downloadPercent)) * 60f) / 100f);
         }
         return counted == 0 ? 0 : Math.round(sum / (float) counted);
     }
 
-    private void installSingleComponent(
+    private void installFromRemoteManifest(
+            ComponentState st,
+            AtomicBoolean cancelFlag,
+            InstallListener listener,
+            List<ComponentState> allStates
+    ) throws Exception {
+        ComponentDownloadManifest.ManifestComponent remote = remoteSources.get(st.spec.id);
+        if (remote == null || !remote.hasVerifiedDownload()) {
+            throw new IOException("Manifest download tidak valid untuk " + st.spec.name);
+        }
+        File targetDir = new File(filesDir, st.spec.installSubdir);
+        if (isInstalledAndValid(st.spec, targetDir)) {
+            return;
+        }
+
+        List<ComponentDownloadManifest.ArtifactEntry> artifacts = remote.getVerifiedArtifacts();
+        File componentDownloadDir = new File(downloadsRoot, st.spec.id);
+        if (!componentDownloadDir.exists() && !componentDownloadDir.mkdirs()) {
+            throw new IOException("Tidak dapat membuat folder download: " + st.spec.id);
+        }
+
+        List<ComponentDownloadManager.DownloadRequest> queue = new ArrayList<>();
+        long totalExpectedBytes = 0L;
+        for (ComponentDownloadManifest.ArtifactEntry art : artifacts) {
+            File destFile = new File(componentDownloadDir, art.fileName);
+            if (!isSafeZipTarget(componentDownloadDir, destFile)) {
+                throw new SecurityException("Nama file artifact tidak aman: " + art.fileName);
+            }
+            queue.add(new ComponentDownloadManager.DownloadRequest(
+                    st.spec.id,
+                    st.spec.name,
+                    art.downloadUrl,
+                    destFile,
+                    art.sha256,
+                    art.sizeBytes
+            ));
+            if (art.sizeBytes > 0) totalExpectedBytes += art.sizeBytes;
+        }
+
+        final long finalTotalBytes = Math.max(1L, totalExpectedBytes);
+        final long[] completedBeforeCurrent = new long[]{0L};
+
+        st.status = Status.DOWNLOADING;
+        st.downloadPercent = 0;
+        st.progressPercent = 0;
+        st.detail = "Menghubungkan ke server resmi...";
+        notifyUpdate(listener, allStates, "Mengunduh " + st.spec.name + "...");
+
+        downloadManager.downloadQueue(queue, cancelFlag, new ComponentDownloadManager.QueueProgressListener() {
+            @Override
+            public void onItemStarted(int index, int total, ComponentDownloadManager.DownloadRequest req) {
+                st.status = Status.DOWNLOADING;
+                st.detail = "Mengunduh " + new File(req.destinationFile.getName()).getName()
+                        + (total > 1 ? " (" + (index + 1) + "/" + total + ")" : "");
+                notifyUpdate(listener, allStates, "Mengunduh " + st.spec.name + "...");
+            }
+
+            @Override
+            public void onItemProgress(int index, int total, ComponentDownloadManager.DownloadRequest req, long bytesDownloaded, long totalBytes, int percent, long bytesPerSecond) {
+                long combined = completedBeforeCurrent[0] + bytesDownloaded;
+                st.downloadedBytes = Math.min(finalTotalBytes, combined);
+                st.downloadPercent = (int) Math.min(100L, (st.downloadedBytes * 100L) / finalTotalBytes);
+                st.speedBytesPerSec = bytesPerSecond;
+                st.detail = ComponentDownloadManager.formatBytes(st.downloadedBytes)
+                        + " / " + ComponentDownloadManager.formatBytes(finalTotalBytes)
+                        + " · " + ComponentDownloadManager.formatSpeed(bytesPerSecond);
+                notifyUpdate(listener, allStates, "Mengunduh " + st.spec.name + " (" + st.downloadPercent + "%)");
+            }
+
+            @Override
+            public void onItemVerifying(int index, int total, ComponentDownloadManager.DownloadRequest req) {
+                st.status = Status.VERIFYING;
+                st.speedBytesPerSec = 0L;
+                st.detail = "Memverifikasi SHA-256 " + req.destinationFile.getName() + "...";
+                notifyUpdate(listener, allStates, "Memverifikasi " + st.spec.name + "...");
+            }
+
+            @Override
+            public void onItemCompleted(int index, int total, ComponentDownloadManager.DownloadRequest req, ComponentDownloadManager.DownloadOutcome outcome) {
+                if (req.expectedSizeBytes > 0) {
+                    completedBeforeCurrent[0] += req.expectedSizeBytes;
+                }
+                st.downloadedBytes = Math.min(finalTotalBytes, completedBeforeCurrent[0]);
+                st.downloadPercent = (int) Math.min(100L, (st.downloadedBytes * 100L) / finalTotalBytes);
+            }
+        });
+
+        // Extraction / Installation phase
+        st.status = Status.INSTALLING;
+        st.progressPercent = 5;
+        st.detail = "Memasang " + st.spec.name + "...";
+        notifyUpdate(listener, allStates, "Memasang " + st.spec.name + "...");
+
+        if (targetDir.exists()) {
+            deleteRecursively(targetDir);
+        }
+        if (!targetDir.mkdirs() && !targetDir.exists()) {
+            throw new IOException("Tidak dapat membuat direktori " + targetDir.getName());
+        }
+
+        int entryCount = 0;
+        long totalWritten = 0L;
+        String receiptSha = "";
+
+        String format = remote.archiveFormat != null ? remote.archiveFormat.toLowerCase(Locale.US) : "";
+        if ("tar.xz".equals(format)) {
+            ComponentDownloadManager.DownloadRequest single = queue.get(0);
+            receiptSha = single.expectedSha256;
+            long[] metrics = extractTarXzSafely(single.destinationFile, targetDir, st, listener, allStates);
+            entryCount = (int) metrics[0];
+            totalWritten = metrics[1];
+        } else if ("zip".equals(format) || "aar".equals(format)) {
+            ComponentDownloadManager.DownloadRequest single = queue.get(0);
+            receiptSha = single.expectedSha256;
+            long[] metrics = extractZipFileSafely(single.destinationFile, targetDir, st, listener, allStates);
+            entryCount = (int) metrics[0];
+            totalWritten = metrics[1];
+        } else if ("multi-jar".equals(format)) {
+            MessageDigest bundleDigest = MessageDigest.getInstance("SHA-256");
+            for (ComponentDownloadManager.DownloadRequest req : queue) {
+                String relPath = componentDownloadDir.toURI().relativize(req.destinationFile.toURI()).getPath();
+                File outFile = relPath.isEmpty()
+                        ? new File(targetDir, req.destinationFile.getName())
+                        : new File(targetDir, relPath);
+                if (!isSafeZipTarget(targetDir, outFile)) {
+                    throw new SecurityException("Blocked unsafe target path: " + outFile.getName());
+                }
+                File parent = outFile.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("Gagal membuat folder: " + parent.getName());
+                }
+                totalWritten += copyFile(req.destinationFile, outFile);
+                bundleDigest.update(req.expectedSha256.getBytes(StandardCharsets.UTF_8));
+                entryCount++;
+                st.progressPercent = Math.min(95, (entryCount * 95) / Math.max(1, queue.size()));
+                notifyUpdate(listener, allStates, "Menyalin " + outFile.getName() + "...");
+            }
+            receiptSha = toHexSha256(bundleDigest.digest());
+        } else {
+            deleteRecursively(targetDir);
+            throw new IOException("Format arsip tidak didukung: " + format);
+        }
+
+        if (entryCount == 0) {
+            deleteRecursively(targetDir);
+            throw new IOException("Tidak ada file yang diekstrak dari " + st.spec.name);
+        }
+
+        verifyRequiredFilesOrFail(st.spec, remote.requiredFiles, targetDir);
+        writeReceipt(st.spec, remote.version, remote.archiveName, receiptSha, entryCount, totalWritten, targetDir);
+    }
+
+    private void installFromLocalArchive(
             ComponentState st,
             InstallListener listener,
             List<ComponentState> allStates
@@ -470,7 +912,6 @@ public class ComponentInstallerManager {
         if (isInstalledAndValid(st.spec, targetDir)) {
             return;
         }
-        // Clean target dir so retries start from a consistent state
         if (targetDir.exists()) {
             deleteRecursively(targetDir);
         }
@@ -522,28 +963,19 @@ public class ComponentInstallerManager {
                                 if (pct >= lastReported + 5) {
                                     lastReported = pct;
                                     st.progressPercent = pct;
-                                    listener.onStateUpdated(
-                                            allStates,
-                                            computeOverallPercent(allStates),
-                                            "Mengekstrak " + st.spec.name + " (" + pct + "%)"
-                                    );
+                                    notifyUpdate(listener, allStates, "Mengekstrak " + st.spec.name + " (" + pct + "%)");
                                 }
                             }
                         }
                     }
-                    // Ensure Java binaries remain executable
-                    if (st.spec.javaMajor > 0 && (entryName.endsWith("/bin/java") || "bin/java".equals(entryName))) {
-                        //noinspection ResultOfMethodCallIgnored
-                        destFile.setExecutable(true, false);
-                    }
+                    markExecutableIfNeeded(st.spec, entryName, destFile);
                     entryCount++;
                 }
                 zis.closeEntry();
             }
-            // Drain trailing zip bytes so SHA-256 covers the full archive
             byte[] drain = new byte[4096];
             while (digestIn.read(drain) != -1) {
-                // intentionally drained
+                // drain trailing zip bytes so SHA-256 covers the full archive
             }
         }
 
@@ -552,31 +984,214 @@ public class ComponentInstallerManager {
             throw new IOException("Arsip kosong atau format ZIP tidak valid.");
         }
 
+        st.status = Status.VERIFYING;
+        notifyUpdate(listener, allStates, "Memverifikasi " + st.spec.name + "...");
         String actualSha = toHexSha256(sha256.digest());
         if (st.expectedSha256 != null && !st.expectedSha256.isEmpty()
                 && !st.expectedSha256.equalsIgnoreCase(actualSha)) {
             deleteRecursively(targetDir);
-            throw new IOException("Verifikasi SHA-256 gagal (file rusak).");
+            throw new SecurityException("Verifikasi SHA-256 gagal (file rusak).");
         }
 
-        // Verify required files inside extracted component directory
-        List<String> required = collectRequiredFiles(st.spec);
+        verifyRequiredFilesOrFail(st.spec, null, targetDir);
+        writeReceipt(st.spec, st.version, st.spec.archiveName, actualSha, entryCount, bytesRead, targetDir);
+    }
+
+    private long[] extractTarXzSafely(
+            File archiveFile,
+            File targetDir,
+            ComponentState st,
+            InstallListener listener,
+            List<ComponentState> allStates
+    ) throws Exception {
+        long entryCount = 0L;
+        long bytesWritten = 0L;
+        byte[] buffer = new byte[32768];
+        List<String[]> deferredSymlinks = new ArrayList<>();
+
+        try (InputStream fi = new BufferedInputStream(new FileInputStream(archiveFile));
+             XZCompressorInputStream xzi = new XZCompressorInputStream(fi);
+             TarArchiveInputStream tai = new TarArchiveInputStream(xzi)) {
+            TarArchiveEntry entry;
+            long lastNotifyMs = 0L;
+            while ((entry = tai.getNextEntry()) != null) {
+                String cleanName = entry.getName();
+                if (cleanName.startsWith("./")) {
+                    cleanName = cleanName.substring(2);
+                }
+                if (cleanName.isEmpty() || ".".equals(cleanName)) {
+                    continue;
+                }
+                File destFile = new File(targetDir, cleanName);
+                if (!isSafeZipTarget(targetDir, destFile)) {
+                    throw new SecurityException("Tar path traversal diblokir: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    if (!destFile.exists() && !destFile.mkdirs()) {
+                        throw new IOException("Gagal membuat folder: " + cleanName);
+                    }
+                } else if (entry.isSymbolicLink()) {
+                    deferredSymlinks.add(new String[]{cleanName, entry.getLinkName()});
+                } else {
+                    File parent = destFile.getParentFile();
+                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                        throw new IOException("Gagal membuat folder induk: " + parent.getName());
+                    }
+                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFile))) {
+                        int n;
+                        while ((n = tai.read(buffer)) != -1) {
+                            bos.write(buffer, 0, n);
+                            bytesWritten += n;
+                        }
+                    }
+                    if ((entry.getMode() & 0111) != 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        destFile.setExecutable(true, false);
+                    }
+                    markExecutableIfNeeded(st.spec, cleanName, destFile);
+                    entryCount++;
+
+                    long now = System.currentTimeMillis();
+                    if (now - lastNotifyMs >= 150L) {
+                        lastNotifyMs = now;
+                        st.progressPercent = (int) Math.min(95, 10 + (entryCount % 85));
+                        notifyUpdate(listener, allStates, "Mengekstrak " + st.spec.name + " (" + entryCount + " file)...");
+                    }
+                }
+            }
+        }
+
+        // Safely recreate symlinks confined within targetDir (Android API 21+)
+        for (String[] pair : deferredSymlinks) {
+            File linkFile = new File(targetDir, pair[0]);
+            String linkTarget = pair[1];
+            File resolvedTarget = new File(linkFile.getParentFile(), linkTarget);
+            if (!isSafeZipTarget(targetDir, resolvedTarget)) {
+                continue;
+            }
+            if (linkFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                linkFile.delete();
+            }
+            File parent = linkFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+            Os.symlink(linkTarget, linkFile.getAbsolutePath());
+        }
+
+        return new long[]{entryCount, bytesWritten};
+    }
+
+    private long[] extractZipFileSafely(
+            File archiveFile,
+            File targetDir,
+            ComponentState st,
+            InstallListener listener,
+            List<ComponentState> allStates
+    ) throws Exception {
+        long entryCount = 0L;
+        long bytesWritten = 0L;
+        long totalSize = Math.max(1L, archiveFile.length());
+        byte[] buffer = new byte[16384];
+
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(archiveFile)))) {
+            ZipEntry entry;
+            int lastPct = -1;
+            while ((entry = zis.getNextEntry()) != null) {
+                String entryName = entry.getName();
+                if (entryName.startsWith("jni/") && !entryName.equals("jni/")) {
+                    String rest = entryName.substring(4);
+                    int slash = rest.indexOf('/');
+                    String entryAbi = slash > 0 ? rest.substring(0, slash) : rest;
+                    if (!entryAbi.isEmpty() && !entryAbi.equals(detectedAbi)) {
+                        zis.closeEntry();
+                        continue;
+                    }
+                }
+                File destFile = new File(targetDir, entryName);
+                if (!isSafeZipTarget(targetDir, destFile)) {
+                    throw new SecurityException("Zip path traversal diblokir: " + entryName);
+                }
+                if (entry.isDirectory()) {
+                    if (!destFile.exists() && !destFile.mkdirs()) {
+                        throw new IOException("Gagal membuat folder: " + entryName);
+                    }
+                } else {
+                    File parent = destFile.getParentFile();
+                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                        throw new IOException("Gagal membuat folder induk: " + parent.getName());
+                    }
+                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFile))) {
+                        int n;
+                        while ((n = zis.read(buffer)) != -1) {
+                            bos.write(buffer, 0, n);
+                            bytesWritten += n;
+                        }
+                    }
+                    markExecutableIfNeeded(st.spec, entryName, destFile);
+                    entryCount++;
+                    int pct = (int) Math.min(95, (bytesWritten * 95L) / totalSize);
+                    if (pct >= lastPct + 10) {
+                        lastPct = pct;
+                        st.progressPercent = pct;
+                        notifyUpdate(listener, allStates, "Mengekstrak " + st.spec.name + " (" + pct + "%)");
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+        return new long[]{entryCount, bytesWritten};
+    }
+
+    private void markExecutableIfNeeded(ComponentSpec spec, String entryName, File destFile) {
+        if (entryName.endsWith(".so")
+                || (spec.javaMajor > 0 && (entryName.startsWith("bin/") || entryName.contains("/bin/")))) {
+            //noinspection ResultOfMethodCallIgnored
+            destFile.setExecutable(true, false);
+        }
+    }
+
+    private void verifyRequiredFilesOrFail(
+            ComponentSpec spec,
+            List<String> manifestRequired,
+            File targetDir
+    ) throws IOException {
+        List<String> required = collectRequiredFiles(spec, manifestRequired);
         for (String rel : required) {
             File reqFile = new File(targetDir, rel);
-            if (!reqFile.exists()) {
+            if (!reqFile.exists() || reqFile.length() == 0) {
                 deleteRecursively(targetDir);
                 throw new IOException("File wajib hilang setelah ekstraksi: " + rel);
             }
         }
+        if (spec.javaMajor > 0) {
+            File javaBin = new File(targetDir, "bin/java");
+            if (javaBin.exists() && !javaBin.canExecute()) {
+                //noinspection ResultOfMethodCallIgnored
+                javaBin.setExecutable(true, false);
+            }
+        }
+    }
 
-        // Write integrity receipt
+    private void writeReceipt(
+            ComponentSpec spec,
+            String version,
+            String archiveName,
+            String sha256,
+            int entryCount,
+            long totalBytes,
+            File targetDir
+    ) throws IOException {
         InstallReceipt receipt = new InstallReceipt();
-        receipt.componentId = st.spec.id;
-        receipt.archiveName = st.spec.archiveName;
+        receipt.componentId = spec.id;
+        receipt.version = version != null ? version : "";
+        receipt.archiveName = archiveName;
         receipt.abi = detectedAbi;
-        receipt.sha256 = actualSha;
+        receipt.sha256 = sha256;
         receipt.entryCount = entryCount;
-        receipt.totalBytes = bytesRead;
+        receipt.totalBytes = totalBytes;
         receipt.installedAtEpochMs = System.currentTimeMillis();
 
         try (FileOutputStream fos = new FileOutputStream(new File(targetDir, RECEIPT_FILE))) {
@@ -584,11 +1199,22 @@ public class ComponentInstallerManager {
         }
     }
 
-    private List<String> collectRequiredFiles(ComponentSpec spec) {
+    private List<String> collectRequiredFiles(ComponentSpec spec, List<String> extra) {
         List<String> result = new ArrayList<>(spec.requiredFiles);
+        if (extra != null) {
+            for (String rel : extra) {
+                if (!result.contains(rel)) result.add(rel);
+            }
+        }
         ManifestEntry me = manifestEntries.get(spec.archiveName);
         if (me != null && me.requiredFiles != null) {
             for (String rel : me.requiredFiles) {
+                if (!result.contains(rel)) result.add(rel);
+            }
+        }
+        ComponentDownloadManifest.ManifestComponent remote = remoteSources.get(spec.id);
+        if (remote != null && remote.requiredFiles != null) {
+            for (String rel : remote.requiredFiles) {
                 if (!result.contains(rel)) result.add(rel);
             }
         }
@@ -599,7 +1225,6 @@ public class ComponentInstallerManager {
         if (!targetDir.exists() || !targetDir.isDirectory()) return false;
         File receiptFile = new File(targetDir, RECEIPT_FILE);
         if (!receiptFile.exists()) {
-            // Also recognize pre-installed Java runtimes verified by JavaRuntimeManager
             if (spec.javaMajor > 0) {
                 for (String rel : spec.requiredFiles) {
                     if (!new File(targetDir, rel).exists()) return false;
@@ -620,12 +1245,25 @@ public class ComponentInstallerManager {
         } catch (Exception ignored) {
             return false;
         }
-        for (String rel : collectRequiredFiles(spec)) {
+        for (String rel : collectRequiredFiles(spec, null)) {
             if (!new File(targetDir, rel).exists()) {
                 return false;
             }
         }
         return true;
+    }
+
+    private boolean hasAnyPartFile(String componentId, ComponentDownloadManifest.ManifestComponent remote) {
+        File dir = new File(downloadsRoot, componentId);
+        if (!dir.exists()) return false;
+        for (ComponentDownloadManifest.ArtifactEntry art : remote.getVerifiedArtifacts()) {
+            File target = new File(dir, art.fileName);
+            File part = downloadManager.getPartFile(target);
+            if (part.exists() && part.length() > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static class SourceInfo {
@@ -643,7 +1281,6 @@ public class ComponentInstallerManager {
     }
 
     private SourceInfo findLocalSource(String archiveName) {
-        // 1. Check APK assets/components/
         String assetPath = ASSET_DIR + "/" + archiveName;
         AssetManager am = context.getAssets();
         try (InputStream is = am.open(assetPath)) {
@@ -651,14 +1288,13 @@ public class ComponentInstallerManager {
             try {
                 len = am.openFd(assetPath).getLength();
             } catch (Exception ignored) {
-                // Compressed assets cannot expose FD length; stream extraction still works
+                // Compressed assets cannot expose FD length
             }
             return new SourceInfo(SourceKind.APK_ASSET, assetPath, null, len);
         } catch (IOException ignored) {
             // Not bundled in APK assets
         }
 
-        // 2. Check app-scoped external component_packages directory
         if (externalPkgDir != null) {
             File extFile = new File(externalPkgDir, archiveName);
             if (extFile.exists() && extFile.isFile() && extFile.length() > 0) {
@@ -666,7 +1302,6 @@ public class ComponentInstallerManager {
             }
         }
 
-        // 3. Check internal component_packages directory
         File intFile = new File(internalPkgDir, archiveName);
         if (intFile.exists() && intFile.isFile() && intFile.length() > 0) {
             return new SourceInfo(SourceKind.INTERNAL_LOCAL, null, intFile, intFile.length());
@@ -687,7 +1322,6 @@ public class ComponentInstallerManager {
 
     private void loadManifest() {
         String raw = null;
-        // Prefer APK assets manifest
         try (InputStream is = context.getAssets().open(ASSET_DIR + "/" + MANIFEST_FILE)) {
             raw = readStreamToString(is);
         } catch (Exception ignored) {
@@ -720,7 +1354,36 @@ public class ComponentInstallerManager {
                 manifestEntries.put(e.getKey(), me);
             }
         } catch (Exception ignored) {
-            // Invalid optional manifest ignored gracefully
+            // Optional legacy local manifest
+        }
+    }
+
+    private void loadSourcesManifest() {
+        String raw = null;
+        try (InputStream is = context.getAssets().open(ASSET_DIR + "/" + SOURCES_MANIFEST_FILE)) {
+            raw = readStreamToString(is);
+            // Persist a copy in context.getFilesDir()/component_manifests/
+            try (FileOutputStream fos = new FileOutputStream(new File(manifestsRoot, SOURCES_MANIFEST_FILE))) {
+                fos.write(raw.getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+                // Non-fatal cache write
+            }
+        } catch (Exception ignored) {
+            File saved = new File(manifestsRoot, SOURCES_MANIFEST_FILE);
+            if (saved.exists()) {
+                try {
+                    raw = readFileToString(saved);
+                } catch (Exception ignored2) {
+                    raw = null;
+                }
+            }
+        }
+        if (raw == null || raw.trim().isEmpty()) return;
+        try {
+            ComponentDownloadManifest parsed = ComponentDownloadManifest.parse(raw);
+            remoteSources = parsed.resolveForAbi(detectedAbi, androidApiLevel);
+        } catch (Exception ignored) {
+            remoteSources = new HashMap<>();
         }
     }
 
@@ -728,7 +1391,22 @@ public class ComponentInstallerManager {
         if (kind == SourceKind.APK_ASSET) return "paket APK";
         if (kind == SourceKind.EXTERNAL_LOCAL) return "penyimpanan lokal";
         if (kind == SourceKind.INTERNAL_LOCAL) return "cache internal";
+        if (kind == SourceKind.REMOTE_DOWNLOAD) return "server resmi HTTPS";
         return "tidak tersedia";
+    }
+
+    private static long copyFile(File source, File target) throws IOException {
+        long total = 0L;
+        try (InputStream in = new BufferedInputStream(new FileInputStream(source));
+             BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target))) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+        }
+        return total;
     }
 
     private static String readFileToString(File file) throws IOException {
