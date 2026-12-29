@@ -20,12 +20,21 @@ import com.nexora.launcher.engine.MinecraftEngineProvider;
 import com.nexora.launcher.launch.LaunchConfig;
 import com.nexora.launcher.launch.LwjglBridge;
 import com.nexora.launcher.minecraft.VersionManifestService;
+import com.nexora.launcher.runtime.GameRuntimeService;
+import com.nexora.launcher.runtime.GameSessionManager;
 import com.nexora.launcher.runtime.JavaRuntimeManager;
 
 import java.util.List;
 import java.util.Map;
 
-public class DashboardFragment extends Fragment {
+public class DashboardFragment extends Fragment implements GameSessionManager.Listener {
+
+    private View cardActiveSession;
+    private TextView txtSessionStatus;
+    private TextView txtSessionDetail;
+    private MaterialButton btnReturnToGame;
+    private MaterialButton btnStopGame;
+    private GameSessionManager sessionManager;
 
     private TextView txtAccountLabel;
     private TextView txtAccountSummary;
@@ -61,10 +70,28 @@ public class DashboardFragment extends Fragment {
         txtRuntimeSummary = view.findViewById(R.id.txt_runtime_summary);
         txtLaunchLog = view.findViewById(R.id.txt_launch_log);
         btnRefresh = view.findViewById(R.id.btn_refresh_manifest);
+        cardActiveSession = view.findViewById(R.id.card_active_session);
+        txtSessionStatus = view.findViewById(R.id.txt_session_status);
+        txtSessionDetail = view.findViewById(R.id.txt_session_detail);
+        btnReturnToGame = view.findViewById(R.id.btn_return_to_game);
+        btnStopGame = view.findViewById(R.id.btn_stop_game);
         MaterialButton btnOpenAccount = view.findViewById(R.id.btn_open_account);
         MaterialButton btnOpenMods = view.findViewById(R.id.btn_open_mods);
         MaterialButton btnPlay = view.findViewById(R.id.btn_play);
         MaterialButton btnEngineTest = view.findViewById(R.id.btn_engine_test);
+
+        sessionManager = NexoraApplication.getInstance().getGameSessionManager();
+        btnReturnToGame.setOnClickListener(v -> openGameplayActivity());
+        btnStopGame.setOnClickListener(v -> {
+            if (sessionManager != null && sessionManager.isSessionActive()) {
+                GameRuntimeService.stopSession(requireContext());
+                sessionManager.requestStop("Stopped from Dashboard");
+                sessionManager.markStopped("Minecraft session stopped by user");
+                appendLog("Minecraft session stopped.");
+            } else if (sessionManager != null) {
+                sessionManager.resetToIdle();
+            }
+        });
 
         btnOpenAccount.setOnClickListener(v -> {
             if (getActivity() instanceof MainActivity) {
@@ -97,8 +124,72 @@ public class DashboardFragment extends Fragment {
     public void onResume() {
         super.onResume();
         if (isAdded()) {
+            if (sessionManager != null) {
+                sessionManager.addListener(this);
+            }
             bindState();
         }
+    }
+
+    @Override
+    public void onPause() {
+        if (sessionManager != null) {
+            sessionManager.removeListener(this);
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onSessionChanged(GameSessionManager.SessionSnapshot snapshot) {
+        if (!isAdded()) return;
+        requireActivity().runOnUiThread(() -> bindSessionBanner(snapshot));
+    }
+
+    @Override
+    public void onMemoryPressure(int level, String advisory) {
+        if (!isAdded()) return;
+        requireActivity().runOnUiThread(() -> appendLog("Memory advisory (" + level + "): " + advisory));
+    }
+
+    private void bindSessionBanner(GameSessionManager.SessionSnapshot s) {
+        if (cardActiveSession == null || s == null) return;
+        if (s.isActive()) {
+            cardActiveSession.setVisibility(View.VISIBLE);
+            String label = s.isInBackground()
+                    ? "MINECRAFT RUNNING (BACKGROUND)"
+                    : "MINECRAFT RUNNING";
+            txtSessionStatus.setText(label);
+            txtSessionStatus.setTextColor(androidx.core.content.ContextCompat.getColor(
+                    requireContext(),
+                    s.isInBackground() ? R.color.nexora_accent_glow : R.color.nexora_ok
+            ));
+            String elapsed = GameSessionManager.formatElapsed(s.getElapsedMs(System.currentTimeMillis()));
+            txtSessionDetail.setText("MC " + s.versionId
+                    + " · Java " + s.javaMajor
+                    + " · " + s.maxRamMb + " MB · " + elapsed
+                    + "\nSurface: " + s.rendererState.name() + " · " + s.statusDetail);
+            btnReturnToGame.setVisibility(View.VISIBLE);
+            btnStopGame.setText("Stop");
+        } else if (s.state == GameSessionManager.SessionState.KILLED_BY_SYSTEM) {
+            cardActiveSession.setVisibility(View.VISIBLE);
+            txtSessionStatus.setText("PREVIOUS SESSION STOPPED BY ANDROID");
+            txtSessionStatus.setTextColor(androidx.core.content.ContextCompat.getColor(requireContext(), R.color.nexora_warning));
+            txtSessionDetail.setText(s.statusDetail);
+            btnReturnToGame.setVisibility(View.GONE);
+            btnStopGame.setText("Dismiss");
+        } else {
+            cardActiveSession.setVisibility(View.GONE);
+        }
+    }
+
+    private void openGameplayActivity() {
+        android.content.Intent intent = new android.content.Intent(
+                requireContext(),
+                com.nexora.launcher.controls.GameplayActivity.class
+        );
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        startActivity(intent);
     }
 
     private void bindState() {
@@ -212,14 +303,35 @@ public class DashboardFragment extends Fragment {
             LaunchConfig config,
             MicrosoftAuthManager.MinecraftProfile profile
     ) {
+        // If a persistent session is already alive, return straight to it without restarting the JVM!
+        if (sessionManager != null && sessionManager.isSessionActive()) {
+            appendLog("Active session detected — returning to Minecraft without restarting JVM.");
+            openGameplayActivity();
+            return;
+        }
         LwjglBridge.PreflightResult check = lwjglBridge.validateBeforeLaunch(config);
         if (!check.ready) {
             appendLog("Launch blocked — " + check.reason);
             return;
         }
+        final android.content.Context appContext = requireContext().getApplicationContext();
+        String abi = runtimeManager.getPrimaryAbi();
+        int effectiveJava = config.resolveEffectiveJavaMajor(versionId, abi);
         Map<String, String> env = lwjglBridge.prepareEnvironment(config, profile);
         appendLog("Starting " + check.provider.getEngineName() + " for Minecraft " + versionId + "...");
-        check.provider.launch(requireContext(), config, profile, env, new MinecraftEngineProvider.LaunchCallback() {
+        GameRuntimeService.startSession(
+                appContext,
+                versionId,
+                profile.username != null ? profile.username : "Player",
+                effectiveJava,
+                abi,
+                config.renderer.name(),
+                config.minRamMb,
+                config.allocatedRamMb,
+                true,
+                false
+        );
+        check.provider.launch(appContext, config, profile, env, new MinecraftEngineProvider.LaunchCallback() {
             @Override
             public void onLog(String line) {
                 if (isAdded()) requireActivity().runOnUiThread(() -> appendLog(line));
@@ -227,11 +339,19 @@ public class DashboardFragment extends Fragment {
 
             @Override
             public void onExited(int exitCode) {
+                if (sessionManager != null) {
+                    sessionManager.markStopped("JVM exited with code " + exitCode);
+                }
+                GameRuntimeService.stopSession(appContext);
                 if (isAdded()) requireActivity().runOnUiThread(() -> appendLog("Process exited with code " + exitCode));
             }
 
             @Override
             public void onError(String message) {
+                if (sessionManager != null) {
+                    sessionManager.markError(message);
+                }
+                GameRuntimeService.stopSession(appContext);
                 if (isAdded()) requireActivity().runOnUiThread(() -> appendLog("Engine error: " + message));
             }
         });

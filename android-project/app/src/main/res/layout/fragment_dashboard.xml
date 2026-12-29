@@ -12,6 +12,81 @@
         android:orientation="vertical"
         android:padding="16dp">
 
+        <!-- Live Persistent Game Session Banner (shown only while active or after OS kill) -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_active_session"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/nexora_bg_elevated"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/nexora_accent"
+            app:strokeWidth="1.2dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txt_session_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-black"
+                        android:letterSpacing="0.06"
+                        android:text="MINECRAFT RUNNING"
+                        android:textColor="@color/nexora_ok"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/txt_session_detail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/nexora_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_return_to_game"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:backgroundTint="@color/nexora_accent"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Return to Game"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="10dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_stop_game"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Stop"
+                    android:textColor="@color/nexora_danger"
+                    android:textSize="11sp"
+                    app:cornerRadius="10dp"
+                    app:strokeColor="@color/nexora_danger" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- Top Landscape Split: Hero Banner + Right Account/Runtime Panel -->
         <LinearLayout
             android:layout_width="match_parent"

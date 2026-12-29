@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- OpenGL ES 2.0 minimum; ES 3.0+ strongly recommended for modern Minecraft -->
     <uses-feature
@@ -51,6 +55,7 @@
             android:name=".controls.GameplayActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
             android:exported="false"
+            android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape" />
 
         <activity
@@ -60,6 +65,17 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.NexoraLauncher"
             android:windowSoftInputMode="adjustPan|stateHidden" />
+
+        <service
+            android:name=".runtime.GameRuntimeService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="persistent_minecraft_java_runtime" />
+        </service>
 
     </application>
 

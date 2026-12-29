@@ -9,6 +9,7 @@ import android.text.TextWatcher;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -18,12 +19,16 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.button.MaterialButton;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
 import com.nexora.launcher.launch.LaunchConfig;
+import com.nexora.launcher.runtime.GameRuntimeService;
+import com.nexora.launcher.runtime.GameSessionManager;
+import com.nexora.launcher.runtime.GameSurfaceLifecycleController;
 
 import java.util.Locale;
 
@@ -46,6 +51,9 @@ public class GameplayActivity extends AppCompatActivity {
     private boolean editMode = false;
     private boolean keyboardVisible = false;
     private LaunchConfig launchConfig;
+    private GameSessionManager sessionManager;
+    private GameSurfaceLifecycleController surfaceController;
+    private SurfaceView gameSurfaceView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,10 +70,20 @@ public class GameplayActivity extends AppCompatActivity {
         inputController.applySensitivity(layout.mouseSensitivity, layout.scrollSensitivity, layout.invertY);
 
         overlayView = findViewById(R.id.gameplay_overlay);
+        gameSurfaceView = findViewById(R.id.game_surface_view);
         virtualKeyboardInput = findViewById(R.id.virtual_keyboard_input);
         editPanel = findViewById(R.id.panel_edit_sensitivity);
         txtTelemetry = findViewById(R.id.txt_input_telemetry);
         btnEdit = findViewById(R.id.btn_edit_layout);
+
+        NexoraApplication app = NexoraApplication.getInstance();
+        if (app != null) {
+            sessionManager = app.getGameSessionManager();
+            surfaceController = app.getSurfaceLifecycleController();
+            if (gameSurfaceView != null && surfaceController != null) {
+                surfaceController.attachTo(gameSurfaceView);
+            }
+        }
 
         // Wire diagnostic sink until native libpojavexec.so attaches its JNI sink
         inputController.attachSink(new VirtualInputController.NativeInputSink() {
@@ -116,10 +134,30 @@ public class GameplayActivity extends AppCompatActivity {
             inputController.releaseAll();
             startActivity(new Intent(this, ControlEditorActivity.class));
         });
-        findViewById(R.id.btn_exit_gameplay).setOnClickListener(v -> {
-            inputController.releaseAll();
-            finish();
-        });
+        findViewById(R.id.btn_exit_gameplay).setOnClickListener(v -> handleExitGameplay());
+    }
+
+    private void handleExitGameplay() {
+        inputController.releaseAll();
+        if (sessionManager != null && sessionManager.isSessionActive()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Game Session Active")
+                    .setMessage("Keep Minecraft running in the background or stop the session completely?")
+                    .setPositiveButton("Keep Running", (d, w) -> {
+                        sessionManager.markRunningBackground("Paused to launcher — session preserved");
+                        finish();
+                    })
+                    .setNegativeButton("Stop Game", (d, w) -> {
+                        GameRuntimeService.stopSession(this);
+                        sessionManager.requestStop("Stopped from GameplayActivity");
+                        sessionManager.markStopped("Minecraft session stopped by user");
+                        finish();
+                    })
+                    .setNeutralButton("Cancel", null)
+                    .show();
+            return;
+        }
+        finish();
     }
 
     private void setupSensitivityPanel() {
@@ -233,6 +271,9 @@ public class GameplayActivity extends AppCompatActivity {
             layout = layoutManager.loadOrDefault();
             overlayView.bind(layout, inputController);
         }
+        if (sessionManager != null && sessionManager.isSessionActive()) {
+            sessionManager.markRunningForeground("Minecraft running");
+        }
     }
 
     @Override
@@ -248,6 +289,29 @@ public class GameplayActivity extends AppCompatActivity {
         if (inputController != null) {
             inputController.releaseAll();
         }
+        // Decoupled lifecycle: NEVER stop the JVM or GameRuntimeService on onPause!
+        if (sessionManager != null && sessionManager.isSessionActive()) {
+            sessionManager.markRunningBackground("In background — session preserved");
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Keep persistent game runtime alive when user presses Home, opens Discord/Browser, or turns screen off.
+        if (sessionManager != null && sessionManager.isSessionActive()) {
+            sessionManager.markRunningBackground("Activity stopped — runtime preserved in background");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (surfaceController != null) {
+            // Only detach the SurfaceHolder callback from this destroyed Activity window.
+            // Never release the active JVM or renderer context here.
+            surfaceController.detachViewOnly();
+        }
+        super.onDestroy();
     }
 
     @Override

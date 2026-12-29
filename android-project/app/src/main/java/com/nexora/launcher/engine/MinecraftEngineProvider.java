@@ -38,4 +38,10 @@ public interface MinecraftEngineProvider {
             Map<String, String> environment,
             LaunchCallback callback
     );
+
+    /**
+     * Optional graceful shutdown hook invoked when the user explicitly selects "Stop Game"
+     * (never invoked automatically when launcher Activities enter onPause/onStop).
+     */
+    default void requestStop() {}
 }
