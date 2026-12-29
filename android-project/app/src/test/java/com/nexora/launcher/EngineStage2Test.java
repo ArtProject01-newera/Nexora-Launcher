@@ -11,6 +11,7 @@ import com.nexora.launcher.runtime.DeviceHardwareInspector;
 import org.junit.Test;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -180,6 +181,24 @@ public class EngineStage2Test {
         assertTrue(EngineRegistry.isOptionalLibrary("libc++_shared.so"));
         assertTrue(EngineRegistry.isOptionalLibrary("libunpack200.so"));
         assertFalse(EngineRegistry.isRequiredLibrary("libEGL_angle.so"));
+
+        // libjavacore.so is an Android OS ART library — never a required OpenJDK/Pojav library.
+        assertTrue(EngineRegistry.isAndroidSystemLibrary("libjavacore.so"));
+        assertTrue(EngineRegistry.isAndroidSystemLibrary("armeabi-v7a/libjavacore.so"));
+        assertFalse(EngineRegistry.isRequiredLibrary("libjavacore.so"));
+        assertTrue(EngineRegistry.requiresExternalNdkBuild("armeabi-v7a/libpojavexec.so"));
+
+        EngineRegistry.MissingArtifactClassification cls =
+                EngineRegistry.classifyMissingArtifacts(Arrays.asList(
+                        "armeabi-v7a/libjavacore.so",
+                        "armeabi-v7a/libpojavexec.so",
+                        "armeabi-v7a/libopenal.so",
+                        "ABI_MISMATCH:armeabi-v7a/libgl4es_114.so"
+                ));
+        assertEquals(Collections.singletonList("armeabi-v7a/libopenal.so"), cls.downloadableMissing);
+        assertEquals(Collections.singletonList("armeabi-v7a/libpojavexec.so"), cls.externalNdkRequired);
+        assertEquals(Collections.singletonList("ABI_MISMATCH:armeabi-v7a/libgl4es_114.so"), cls.abiMismatched);
+        assertTrue(cls.canRepairViaInstaller());
     }
 
     @Test

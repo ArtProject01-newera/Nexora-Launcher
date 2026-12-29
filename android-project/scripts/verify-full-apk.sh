@@ -105,6 +105,8 @@ with zipfile.ZipFile(apk_path, "r") as zf:
     so_prefix = f"lib/{expected_abi}/"
     top_so_files = [n for n in names if n.startswith(so_prefix) and n.endswith(".so")]
     for n in sorted(top_so_files):
+        if n.endswith("/libjavacore.so"):
+            raise SystemExit(f"ERROR: Forbidden Android OS library bundled in APK: {n}")
         check_elf(zf.read(n), expected_abi, f"{apk_path}:{n}")
     if expect_ndk:
         bridge = f"{so_prefix}libnexora_bridge.so"

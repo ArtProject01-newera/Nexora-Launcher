@@ -37,6 +37,47 @@ public class EngineRegistry {
             "libunpack200.so"
     };
 
+    /**
+     * Required native libraries that are NOT published as standalone prebuilt binaries in the
+     * component manifest and must be compiled from upstream PojavLauncher/Amethyst-Android C/JNI
+     * sources (LGPL-3.0-only, commit b0c24f8b) with matching Java JNI bridge classes.
+     */
+    public static final String[] EXTERNAL_NDK_ONLY_LIBS = new String[]{
+            "libpojavexec.so"
+    };
+
+    /**
+     * Android OS runtime libraries (AOSP libcore/ART). These are NOT OpenJDK or PojavLauncher
+     * libraries and must never be bundled, faked, or listed as missing launcher engine artifacts.
+     */
+    public static final String[] ANDROID_SYSTEM_ONLY_LIBS = new String[]{
+            "libjavacore.so"
+    };
+
+    public static class MissingArtifactClassification {
+        public final List<String> downloadableMissing;
+        public final List<String> externalNdkRequired;
+        public final List<String> abiMismatched;
+
+        public MissingArtifactClassification(
+                List<String> downloadableMissing,
+                List<String> externalNdkRequired,
+                List<String> abiMismatched
+        ) {
+            this.downloadableMissing = Collections.unmodifiableList(downloadableMissing);
+            this.externalNdkRequired = Collections.unmodifiableList(externalNdkRequired);
+            this.abiMismatched = Collections.unmodifiableList(abiMismatched);
+        }
+
+        public boolean hasAnyMissing() {
+            return !downloadableMissing.isEmpty() || !externalNdkRequired.isEmpty() || !abiMismatched.isEmpty();
+        }
+
+        public boolean canRepairViaInstaller() {
+            return !downloadableMissing.isEmpty() || !abiMismatched.isEmpty();
+        }
+    }
+
     public static class NativeLibAudit {
         public final String abi;
         public final List<String> presentRequired;
@@ -192,6 +233,52 @@ public class EngineRegistry {
             }
         }
         return fatal;
+    }
+
+    public static boolean requiresExternalNdkBuild(String fileName) {
+        if (fileName == null) return false;
+        String base = extractFileName(fileName);
+        String normalized = base.startsWith("lib") && base.endsWith(".so")
+                ? base
+                : ("lib" + base + ".so");
+        return Arrays.asList(EXTERNAL_NDK_ONLY_LIBS).contains(normalized);
+    }
+
+    public static boolean isAndroidSystemLibrary(String fileName) {
+        if (fileName == null) return false;
+        String base = extractFileName(fileName);
+        String normalized = base.startsWith("lib") && base.endsWith(".so")
+                ? base
+                : ("lib" + base + ".so");
+        return Arrays.asList(ANDROID_SYSTEM_ONLY_LIBS).contains(normalized);
+    }
+
+    /**
+     * Classifies missing required artifacts into downloadable components (repairable via
+     * ComponentInstallerFragment) vs external NDK-only JNI libraries (libpojavexec.so).
+     */
+    public static MissingArtifactClassification classifyMissingArtifacts(List<String> missingArtifacts) {
+        List<String> downloadable = new ArrayList<>();
+        List<String> externalNdk = new ArrayList<>();
+        List<String> mismatched = new ArrayList<>();
+        if (missingArtifacts != null) {
+            for (String item : missingArtifacts) {
+                if (item == null || item.trim().isEmpty()) continue;
+                if (item.startsWith("ABI_MISMATCH:")) {
+                    mismatched.add(item);
+                } else if (requiresExternalNdkBuild(item)) {
+                    externalNdk.add(item);
+                } else if (!isAndroidSystemLibrary(item)) {
+                    downloadable.add(item);
+                }
+            }
+        }
+        return new MissingArtifactClassification(downloadable, externalNdk, mismatched);
+    }
+
+    private static String extractFileName(String pathOrName) {
+        int slash = pathOrName.lastIndexOf('/');
+        return slash >= 0 ? pathOrName.substring(slash + 1) : pathOrName;
     }
 
     private static boolean isOptionalMismatchEntry(String mismatchEntry) {

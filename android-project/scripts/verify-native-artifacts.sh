@@ -28,9 +28,15 @@ check_abi_dir() {
   local count=0
   while IFS= read -r -d '' so; do
     count=$((count + 1))
+    local bname
+    bname="$(basename "$so")"
+    if [ "$bname" = "libjavacore.so" ]; then
+      echo "  ERROR: libjavacore.so is an Android OS ART library and must NEVER be bundled in jniLibs: $so"
+      FAILED=1
+    fi
     local info
     info="$(file -b "$so")"
-    echo "  $(basename "$so"): $info"
+    echo "  $bname: $info"
     if ! echo "$info" | grep -qE "$expected_pattern"; then
       echo "  ERROR: Wrong ELF architecture for $abi -> $so"
       FAILED=1

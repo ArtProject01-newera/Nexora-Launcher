@@ -58,9 +58,16 @@ public class LwjglBridge {
         }
         List<String> missing = provider.getMissingArtifacts(context, caps.primaryAbi, effectiveJava);
         if (!missing.isEmpty()) {
-            return PreflightResult.fail(
-                    provider.getEngineName() + " missing required artifacts: " + missing.toString()
-            );
+            EngineRegistry.MissingArtifactClassification classified =
+                    EngineRegistry.classifyMissingArtifacts(missing);
+            StringBuilder reason = new StringBuilder();
+            reason.append(provider.getEngineName()).append(" missing required artifacts: ").append(missing);
+            if (!classified.externalNdkRequired.isEmpty()) {
+                reason.append("\nNDK build required (cannot be downloaded): ")
+                        .append(classified.externalNdkRequired)
+                        .append(" — compile from upstream PojavLauncher/Amethyst-Android C/JNI (b0c24f8b) with matching Java JNI bridge classes.");
+            }
+            return PreflightResult.fail(reason.toString(), classified);
         }
         return PreflightResult.ok(provider);
     }
@@ -113,19 +120,37 @@ public class LwjglBridge {
         public final boolean ready;
         public final String reason;
         public final MinecraftEngineProvider provider;
+        public final EngineRegistry.MissingArtifactClassification missingClassification;
 
-        private PreflightResult(boolean ready, String reason, MinecraftEngineProvider provider) {
+        private PreflightResult(
+                boolean ready,
+                String reason,
+                MinecraftEngineProvider provider,
+                EngineRegistry.MissingArtifactClassification missingClassification
+        ) {
             this.ready = ready;
             this.reason = reason;
             this.provider = provider;
+            this.missingClassification = missingClassification;
+        }
+
+        public boolean canRepairViaInstaller() {
+            return missingClassification != null && missingClassification.canRepairViaInstaller();
         }
 
         public static PreflightResult ok(MinecraftEngineProvider provider) {
-            return new PreflightResult(true, "", provider);
+            return new PreflightResult(true, "", provider, null);
         }
 
         public static PreflightResult fail(String reason) {
-            return new PreflightResult(false, reason, null);
+            return new PreflightResult(false, reason, null, null);
+        }
+
+        public static PreflightResult fail(
+                String reason,
+                EngineRegistry.MissingArtifactClassification missingClassification
+        ) {
+            return new PreflightResult(false, reason, null, missingClassification);
         }
     }
 }

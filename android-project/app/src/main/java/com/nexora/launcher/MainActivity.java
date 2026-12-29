@@ -291,6 +291,13 @@ public class MainActivity extends AppCompatActivity {
         switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
     }
 
+    public void openRepairInstallerScreen() {
+        String mode = setupGateLocked
+                ? ComponentInstallerFragment.MODE_SETUP
+                : ComponentInstallerFragment.MODE_REPAIR;
+        switchTo(R.id.side_installer, ComponentInstallerFragment.newInstance(mode));
+    }
+
     public void openTasksScreen() {
         if (setupGateLocked) return;
         switchTo(R.id.side_tasks, new TasksFragment());

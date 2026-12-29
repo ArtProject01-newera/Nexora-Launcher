@@ -41,6 +41,10 @@ public class DashboardFragment extends Fragment implements GameSessionManager.Li
     private TextView txtSelectedVersion;
     private TextView txtRuntimeSummary;
     private TextView txtLaunchLog;
+    private View cardEngineRepair;
+    private TextView txtEngineRepairTitle;
+    private TextView txtEngineRepairDetail;
+    private MaterialButton btnRepairEngine;
     private MaterialButton btnRefresh;
 
     private MicrosoftAuthManager authManager;
@@ -69,6 +73,11 @@ public class DashboardFragment extends Fragment implements GameSessionManager.Li
         txtSelectedVersion = view.findViewById(R.id.txt_selected_version);
         txtRuntimeSummary = view.findViewById(R.id.txt_runtime_summary);
         txtLaunchLog = view.findViewById(R.id.txt_launch_log);
+        cardEngineRepair = view.findViewById(R.id.card_engine_repair);
+        txtEngineRepairTitle = view.findViewById(R.id.txt_engine_repair_title);
+        txtEngineRepairDetail = view.findViewById(R.id.txt_engine_repair_detail);
+        btnRepairEngine = view.findViewById(R.id.btn_repair_engine);
+        MaterialButton btnRepairTasks = view.findViewById(R.id.btn_repair_tasks);
         btnRefresh = view.findViewById(R.id.btn_refresh_manifest);
         cardActiveSession = view.findViewById(R.id.card_active_session);
         txtSessionStatus = view.findViewById(R.id.txt_session_status);
@@ -79,6 +88,17 @@ public class DashboardFragment extends Fragment implements GameSessionManager.Li
         MaterialButton btnOpenMods = view.findViewById(R.id.btn_open_mods);
         MaterialButton btnPlay = view.findViewById(R.id.btn_play);
         MaterialButton btnEngineTest = view.findViewById(R.id.btn_engine_test);
+
+        btnRepairEngine.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openRepairInstallerScreen();
+            }
+        });
+        btnRepairTasks.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openTasksScreen();
+            }
+        });
 
         sessionManager = NexoraApplication.getInstance().getGameSessionManager();
         btnReturnToGame.setOnClickListener(v -> openGameplayActivity());
@@ -312,8 +332,10 @@ public class DashboardFragment extends Fragment implements GameSessionManager.Li
         LwjglBridge.PreflightResult check = lwjglBridge.validateBeforeLaunch(config);
         if (!check.ready) {
             appendLog("Launch blocked — " + check.reason);
+            showEngineRepairCard(check.reason, check.canRepairViaInstaller());
             return;
         }
+        hideEngineRepairCard();
         final android.content.Context appContext = requireContext().getApplicationContext();
         String abi = runtimeManager.getPrimaryAbi();
         int effectiveJava = config.resolveEffectiveJavaMajor(versionId, abi);
@@ -360,13 +382,44 @@ public class DashboardFragment extends Fragment implements GameSessionManager.Li
     private void runEngineInitTest() {
         String versionId = NexoraSessionState.get().getSelectedVersionId();
         LaunchConfig config = LaunchConfig.loadOrDefault(requireContext(), versionId);
-        appendLog("--- Running Stage 2 Engine Init Test ---");
+        appendLog("--- Running Engine Readiness & ABI Audit ---");
         com.nexora.launcher.engine.PojavCompatibleEngineProvider.InitCheckReport report =
                 lwjglBridge.runInitializationDiagnostics(config);
         for (String line : report.lines) {
             appendLog(line);
         }
         appendLog("Result: " + (report.allReady ? "ENGINE READY" : "NOT READY — see missing items above"));
+        if (!report.allReady) {
+            LwjglBridge.PreflightResult check = lwjglBridge.validateBeforeLaunch(config);
+            showEngineRepairCard(
+                    check.ready ? "Required native engine verification failed." : check.reason,
+                    check.canRepairViaInstaller()
+            );
+        } else {
+            hideEngineRepairCard();
+        }
+    }
+
+    private void showEngineRepairCard(String detail, boolean hasDownloadableRepair) {
+        if (cardEngineRepair == null) return;
+        cardEngineRepair.setVisibility(View.VISIBLE);
+        if (txtEngineRepairTitle != null) {
+            txtEngineRepairTitle.setText(hasDownloadableRepair
+                    ? "Missing Engine Components (Repair Available)"
+                    : "Native Engine Build Required (Launch Blocked)");
+        }
+        if (txtEngineRepairDetail != null) {
+            txtEngineRepairDetail.setText(detail != null ? detail : "");
+        }
+        if (btnRepairEngine != null) {
+            btnRepairEngine.setText(hasDownloadableRepair ? "Repair Engine" : "Open Installer");
+        }
+    }
+
+    private void hideEngineRepairCard() {
+        if (cardEngineRepair != null) {
+            cardEngineRepair.setVisibility(View.GONE);
+        }
     }
 
     private void appendLog(String line) {
