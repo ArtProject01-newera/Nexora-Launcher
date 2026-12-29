@@ -30,12 +30,18 @@ public class EngineRegistry {
         return null;
     }
 
+    public static File getDownloadedNativeLibsDir(Context context, String abi) {
+        return new File(context.getFilesDir(), "components/native-libs-" + abi);
+    }
+
     public static List<String> inspectNativeLibs(Context context, String abi) {
         List<String> missing = new ArrayList<>();
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
+        File downloadedDir = getDownloadedNativeLibsDir(context, abi);
         for (String lib : REQUIRED_NATIVE_LIBS) {
-            File target = new File(nativeDir, lib);
-            if (!target.exists()) {
+            File apkLib = new File(nativeDir, lib);
+            File dlLib = new File(downloadedDir, lib);
+            if (!apkLib.exists() && !(dlLib.exists() && dlLib.length() > 0)) {
                 missing.add(abi + "/" + lib);
             }
         }

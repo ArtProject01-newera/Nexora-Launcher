@@ -8,6 +8,9 @@
 -keep class com.nexora.launcher.controls.** { *; }
 -keep class com.nexora.launcher.launch.** { *; }
 -keep class com.nexora.launcher.runtime.ComponentInstallerManager$* { *; }
+-keep class com.nexora.launcher.runtime.ComponentDownloadManifest$* { *; }
+-keep class com.nexora.launcher.runtime.JavaRuntimeManager$* { *; }
+-keep class com.nexora.launcher.runtime.AbiDetector$* { *; }
 -keep class com.nexora.launcher.content.** { *; }
 -keep class com.nexora.launcher.engine.** { *; }
 
@@ -28,6 +31,16 @@
 -keepclassmembers,allowobfuscation class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }
+
+# Pure-Java archive extraction (.tar.xz / .zip) safety under R8
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.tukaani.xz.**
+-keep class org.apache.commons.compress.archivers.tar.** { *; }
+-keep class org.apache.commons.compress.compressors.xz.** { *; }
+-dontwarn org.apache.commons.compress.**
+-dontwarn com.github.luben.zstd.**
+-dontwarn org.brotli.**
+-dontwarn org.apache.commons.codec.**
 
 # Keep AndroidX Security Crypto (Keystore / Tink) internals safe under R8
 -keep class com.google.crypto.tink.** { *; }

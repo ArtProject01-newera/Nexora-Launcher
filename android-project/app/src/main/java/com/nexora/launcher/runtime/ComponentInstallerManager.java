@@ -285,18 +285,20 @@ public class ComponentInstallerManager {
 
     /**
      * Pure static catalog helper (testable on JVM without Android Context).
-     * ARMv7 never marks Java 21 or Java 25 as supported or mandatory.
+     * ARM64 and ARMv7 both expose verified Java 8, 17, 21, and optional Java 25 runtimes
+     * pointing strictly to matching-ABI binaries.
      */
     public static List<ComponentSpec> buildCatalogForAbi(String abi) {
         boolean isArm64 = "arm64-v8a".equals(abi);
         boolean isArmV7 = "armeabi-v7a".equals(abi);
         boolean supportedAbi = isArm64 || isArmV7;
+        String abiLabel = isArm64 ? "ARM64" : (isArmV7 ? "ARMv7" : abi);
 
         List<ComponentSpec> list = new ArrayList<>();
         list.add(new ComponentSpec(
                 "java_8",
                 "Java Runtime 8",
-                "Runtime Java 8 untuk Minecraft 1.16 ke bawah",
+                "Runtime Java 8 untuk Minecraft 1.16 ke bawah (" + abiLabel + ")",
                 "jre-8-" + abi + ".zip",
                 "runtimes/jre-8-" + abi,
                 supportedAbi,
@@ -307,7 +309,7 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "java_17",
                 "Java Runtime 17",
-                "Runtime Java 17 untuk Minecraft 1.17 – 1.20.4",
+                "Runtime Java 17 untuk Minecraft 1.17 – 1.20.4 (" + abiLabel + ")",
                 "jre-17-" + abi + ".zip",
                 "runtimes/jre-17-" + abi,
                 supportedAbi,
@@ -318,10 +320,10 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "java_21",
                 "Java Runtime 21",
-                "Runtime Java 21 untuk Minecraft 1.20.5+ (ARM64)",
+                "Runtime Java 21 untuk Minecraft 1.20.5+ (" + abiLabel + ")",
                 "jre-21-" + abi + ".zip",
                 "runtimes/jre-21-" + abi,
-                isArm64,
+                supportedAbi,
                 JavaRuntimeManager.isJavaSupportedOnAbi(21, abi),
                 21,
                 Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(21, abi))
@@ -329,7 +331,7 @@ public class ComponentInstallerManager {
         list.add(new ComponentSpec(
                 "java_25",
                 "Java Runtime 25",
-                "Runtime Java 25 opsional (ARM64)",
+                "Runtime Java 25 opsional (" + abiLabel + ")",
                 "jre-25-" + abi + ".zip",
                 "runtimes/jre-25-" + abi,
                 false,
@@ -372,25 +374,45 @@ public class ComponentInstallerManager {
         ));
         list.add(new ComponentSpec(
                 "native_libs",
-                "Native Libraries (" + (isArm64 ? "ARM64" : (isArmV7 ? "ARMv7" : abi)) + ")",
-                "Library native GL4ES / OpenAL / LWJGL .so",
+                "Native Libraries (" + abiLabel + ")",
+                "Library native GL4ES / OpenAL / LWJGL .so (" + abiLabel + ")",
                 "native-libs-" + abi + ".zip",
                 "components/native-libs-" + abi,
                 supportedAbi,
                 supportedAbi,
                 0,
-                Collections.<String>emptyList()
+                Arrays.asList(
+                        "libgl4es_114.so",
+                        "libopenal.so",
+                        "liblwjgl.so",
+                        "liblwjgl_opengl.so",
+                        "liblwjgl_stb.so",
+                        "liblwjgl_nanovg.so",
+                        "liblwjgl_tinyfd.so",
+                        "libfreetype.so",
+                        "libOSMesa.so",
+                        "libunpack200.so"
+                )
         ));
         list.add(new ComponentSpec(
                 "launcher_components",
                 "Launcher Components",
-                "Komponen inti NEXORA Launcher",
-                "launcher-components.zip",
+                "Patcher, injector & XML keamanan Log4j NEXORA",
+                "nexora-launcher-components.zip",
                 "components/launcher-components",
                 true,
                 true,
                 0,
-                Collections.<String>emptyList()
+                Arrays.asList(
+                        "MioLibPatcher/MioLibPatcher.jar",
+                        "arc_dns_injector/arc_dns_injector.jar",
+                        "forge_installer/forge_installer.jar",
+                        "methods_injector_agent/lwjgl2_methods_injector.jar",
+                        "methods_injector_agent/methods_injector_agent.jar",
+                        "security/log4j-rce-patch-1.12.xml",
+                        "security/log4j-rce-patch-1.21.2.xml",
+                        "security/log4j-rce-patch-1.7.xml"
+                )
         ));
         return list;
     }
@@ -889,6 +911,37 @@ public class ComponentInstallerManager {
                 notifyUpdate(listener, allStates, "Menyalin " + outFile.getName() + "...");
             }
             receiptSha = toHexSha256(bundleDigest.digest());
+        } else if ("multi-bundle".equals(format)) {
+            MessageDigest bundleDigest = MessageDigest.getInstance("SHA-256");
+            int processedArtifacts = 0;
+            for (ComponentDownloadManager.DownloadRequest req : queue) {
+                String lowerName = req.destinationFile.getName().toLowerCase(Locale.US);
+                if (lowerName.endsWith(".aar") || lowerName.endsWith(".zip")) {
+                    long[] extracted = extractMatchingAbiSosFlattened(req.destinationFile, targetDir, detectedAbi);
+                    entryCount += (int) extracted[0];
+                    totalWritten += extracted[1];
+                } else {
+                    String relPath = componentDownloadDir.toURI().relativize(req.destinationFile.toURI()).getPath();
+                    File outFile = relPath.isEmpty()
+                            ? new File(targetDir, req.destinationFile.getName())
+                            : new File(targetDir, relPath);
+                    if (!isSafeZipTarget(targetDir, outFile)) {
+                        throw new SecurityException("Blocked unsafe target path: " + outFile.getName());
+                    }
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                        throw new IOException("Gagal membuat folder: " + parent.getName());
+                    }
+                    totalWritten += copyFile(req.destinationFile, outFile);
+                    markExecutableIfNeeded(st.spec, outFile.getName(), outFile);
+                    entryCount++;
+                }
+                bundleDigest.update(req.expectedSha256.getBytes(StandardCharsets.UTF_8));
+                processedArtifacts++;
+                st.progressPercent = Math.min(95, (processedArtifacts * 95) / Math.max(1, queue.size()));
+                notifyUpdate(listener, allStates, "Memasang " + req.destinationFile.getName() + "...");
+            }
+            receiptSha = toHexSha256(bundleDigest.digest());
         } else {
             deleteRecursively(targetDir);
             throw new IOException("Format arsip tidak didukung: " + format);
@@ -1153,6 +1206,91 @@ public class ComponentInstallerManager {
         }
     }
 
+    /**
+     * Pure-Java ELF header validator ensuring installed native binaries strictly match the target ABI.
+     * arm64-v8a requires ELF64 (class=2) + EM_AARCH64 (machine=183).
+     * armeabi-v7a requires ELF32 (class=1) + EM_ARM (machine=40).
+     */
+    public static void verifyElfAbiOrFail(File file, String expectedAbi) throws IOException {
+        if (!"arm64-v8a".equals(expectedAbi) && !"armeabi-v7a".equals(expectedAbi)) {
+            return;
+        }
+        byte[] header = new byte[20];
+        int readTotal = 0;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            while (readTotal < header.length) {
+                int r = fis.read(header, readTotal, header.length - readTotal);
+                if (r < 0) break;
+                readTotal += r;
+            }
+        }
+        if (readTotal < 20
+                || header[0] != 0x7f
+                || header[1] != 'E'
+                || header[2] != 'L'
+                || header[3] != 'F') {
+            throw new SecurityException("Bukan binary ELF valid: " + file.getName());
+        }
+        int elfClass = header[4] & 0xff;
+        int eiData = header[5] & 0xff;
+        int machine;
+        if (eiData == 1) { // Little-endian
+            machine = (header[18] & 0xff) | ((header[19] & 0xff) << 8);
+        } else if (eiData == 2) { // Big-endian
+            machine = ((header[18] & 0xff) << 8) | (header[19] & 0xff);
+        } else {
+            throw new SecurityException("Endianness ELF tidak valid: " + file.getName());
+        }
+
+        int expectedClass = "arm64-v8a".equals(expectedAbi) ? 2 : 1;
+        int expectedMachine = "arm64-v8a".equals(expectedAbi) ? 183 : 40;
+        if (elfClass != expectedClass || machine != expectedMachine) {
+            throw new SecurityException(
+                    "ABI mismatch pada " + file.getName()
+                            + " (diharapkan " + expectedAbi
+                            + ", ditemukan class=" + elfClass + " machine=" + machine + ")"
+            );
+        }
+    }
+
+    private long[] extractMatchingAbiSosFlattened(File archiveFile, File targetDir, String targetAbi) throws Exception {
+        long entryCount = 0L;
+        long bytesWritten = 0L;
+        byte[] buffer = new byte[16384];
+        String prefix = "jni/" + targetAbi + "/";
+
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(archiveFile)))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String entryName = entry.getName();
+                if (!entry.isDirectory() && entryName.startsWith(prefix) && entryName.endsWith(".so")) {
+                    String baseName = entryName.substring(prefix.length());
+                    if (baseName.contains("/") || baseName.contains("\\") || !ComponentDownloadManifest.isSafeRelativeFileName(baseName)) {
+                        zis.closeEntry();
+                        continue;
+                    }
+                    File destFile = new File(targetDir, baseName);
+                    if (!isSafeZipTarget(targetDir, destFile)) {
+                        throw new SecurityException("Zip path traversal diblokir: " + entryName);
+                    }
+                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFile))) {
+                        int n;
+                        while ((n = zis.read(buffer)) != -1) {
+                            bos.write(buffer, 0, n);
+                            bytesWritten += n;
+                        }
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    destFile.setExecutable(true, false);
+                    verifyElfAbiOrFail(destFile, targetAbi);
+                    entryCount++;
+                }
+                zis.closeEntry();
+            }
+        }
+        return new long[]{entryCount, bytesWritten};
+    }
+
     private void verifyRequiredFilesOrFail(
             ComponentSpec spec,
             List<String> manifestRequired,
@@ -1164,6 +1302,14 @@ public class ComponentInstallerManager {
             if (!reqFile.exists() || reqFile.length() == 0) {
                 deleteRecursively(targetDir);
                 throw new IOException("File wajib hilang setelah ekstraksi: " + rel);
+            }
+            if (rel.endsWith(".so") || (spec.javaMajor > 0 && "bin/java".equals(rel))) {
+                try {
+                    verifyElfAbiOrFail(reqFile, detectedAbi);
+                } catch (IOException | SecurityException err) {
+                    deleteRecursively(targetDir);
+                    throw err;
+                }
             }
         }
         if (spec.javaMajor > 0) {
@@ -1246,8 +1392,16 @@ public class ComponentInstallerManager {
             return false;
         }
         for (String rel : collectRequiredFiles(spec, null)) {
-            if (!new File(targetDir, rel).exists()) {
+            File f = new File(targetDir, rel);
+            if (!f.exists() || f.length() == 0) {
                 return false;
+            }
+            if (rel.endsWith(".so") || (spec.javaMajor > 0 && "bin/java".equals(rel))) {
+                try {
+                    verifyElfAbiOrFail(f, detectedAbi);
+                } catch (Exception ignored) {
+                    return false;
+                }
             }
         }
         return true;
@@ -1359,22 +1513,30 @@ public class ComponentInstallerManager {
     }
 
     private void loadSourcesManifest() {
+        String abiManifestFile = ComponentDownloadManifest.manifestFileForAbi(detectedAbi);
+        String[] candidates = abiManifestFile.equals(SOURCES_MANIFEST_FILE)
+                ? new String[]{SOURCES_MANIFEST_FILE}
+                : new String[]{abiManifestFile, SOURCES_MANIFEST_FILE};
+
         String raw = null;
-        try (InputStream is = context.getAssets().open(ASSET_DIR + "/" + SOURCES_MANIFEST_FILE)) {
-            raw = readStreamToString(is);
-            // Persist a copy in context.getFilesDir()/component_manifests/
-            try (FileOutputStream fos = new FileOutputStream(new File(manifestsRoot, SOURCES_MANIFEST_FILE))) {
-                fos.write(raw.getBytes(StandardCharsets.UTF_8));
+        for (String candidate : candidates) {
+            try (InputStream is = context.getAssets().open(ASSET_DIR + "/" + candidate)) {
+                raw = readStreamToString(is);
+                try (FileOutputStream fos = new FileOutputStream(new File(manifestsRoot, candidate))) {
+                    fos.write(raw.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) {
+                    // Non-fatal cache write
+                }
+                break;
             } catch (Exception ignored) {
-                // Non-fatal cache write
-            }
-        } catch (Exception ignored) {
-            File saved = new File(manifestsRoot, SOURCES_MANIFEST_FILE);
-            if (saved.exists()) {
-                try {
-                    raw = readFileToString(saved);
-                } catch (Exception ignored2) {
-                    raw = null;
+                File saved = new File(manifestsRoot, candidate);
+                if (saved.exists()) {
+                    try {
+                        raw = readFileToString(saved);
+                        break;
+                    } catch (Exception ignored2) {
+                        raw = null;
+                    }
                 }
             }
         }

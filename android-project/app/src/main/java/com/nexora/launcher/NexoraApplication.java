@@ -27,6 +27,9 @@ public class NexoraApplication extends Application {
         fileManager = new MinecraftFileManager(this);
         fileManager.ensureDirectoryStructure();
         crashCollector = new CrashReportCollector(fileManager);
+        crashCollector.setCaptureEnabled(
+                com.nexora.launcher.launch.LaunchConfig.loadOrDefault(this, null).captureCrashReports
+        );
         crashCollector.installUncaughtHandler();
 
         if (BuildConfig.ENABLE_VERBOSE_LOGS) {

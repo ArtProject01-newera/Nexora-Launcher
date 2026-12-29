@@ -22,7 +22,15 @@ import java.util.regex.Pattern;
 public class ComponentDownloadManifest {
 
     public static final String MANIFEST_FILE = "component_sources.json";
+    public static final String MANIFEST_ARM64_FILE = "arm64-v8a.json";
+    public static final String MANIFEST_ARMV7_FILE = "armeabi-v7a.json";
     public static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
+
+    public static String manifestFileForAbi(String abi) {
+        if ("arm64-v8a".equalsIgnoreCase(abi)) return MANIFEST_ARM64_FILE;
+        if ("armeabi-v7a".equalsIgnoreCase(abi)) return MANIFEST_ARMV7_FILE;
+        return MANIFEST_FILE;
+    }
 
     private static final Set<String> ALLOWED_HOSTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "github.com",
@@ -68,6 +76,8 @@ public class ComponentDownloadManifest {
         public int minAndroidApi = 21;
         @SerializedName("requiredFiles")
         public List<String> requiredFiles = new ArrayList<>();
+        @SerializedName("dependencies")
+        public List<String> dependencies = new ArrayList<>();
         @SerializedName("artifacts")
         public List<ArtifactEntry> artifacts = new ArrayList<>();
         @SerializedName("status")
@@ -132,6 +142,10 @@ public class ComponentDownloadManifest {
     public static class RootDocument {
         @SerializedName("schemaVersion")
         public int schemaVersion;
+        @SerializedName("targetAbi")
+        public String targetAbi;
+        @SerializedName("architectureLabel")
+        public String architectureLabel;
         @SerializedName("updatedAt")
         public String updatedAt;
         @SerializedName("notes")
@@ -152,6 +166,10 @@ public class ComponentDownloadManifest {
         }
         RootDocument doc = new Gson().fromJson(json, RootDocument.class);
         return new ComponentDownloadManifest(doc);
+    }
+
+    public String getTargetAbi() {
+        return root.targetAbi != null ? root.targetAbi : "";
     }
 
     public String getUpdatedAt() {

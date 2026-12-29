@@ -7,7 +7,10 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
+import android.view.View;
+
 import com.nexora.launcher.content.ContentManager;
+import com.nexora.launcher.launch.LaunchConfig;
 import com.nexora.launcher.ui.AboutFragment;
 import com.nexora.launcher.ui.AccountFragment;
 import com.nexora.launcher.ui.ComponentInstallerFragment;
@@ -34,6 +37,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        applyAppearanceSettings();
 
         TextView txtVersion = findViewById(R.id.txt_sidebar_version);
         if (txtVersion != null) {
@@ -100,14 +104,30 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    public void applyAppearanceSettings() {
+        LaunchConfig cfg = LaunchConfig.loadOrDefault(this, null);
+        View root = findViewById(android.R.id.content);
+        boolean amoled = "midnight_amoled".equals(cfg.uiThemeMode);
+        if (root != null) {
+            root.setBackgroundColor(ContextCompat.getColor(this,
+                    amoled ? R.color.nexora_bg_amoled : R.color.nexora_bg_canvas));
+        }
+        View sidebar = findViewById(R.id.sidebar_container);
+        if (sidebar != null) {
+            sidebar.setBackgroundColor(ContextCompat.getColor(this,
+                    amoled ? R.color.nexora_bg_amoled : R.color.nexora_bg_sidebar));
+        }
+    }
+
     private void switchTo(int sidebarId, Fragment fragment) {
         activeSidebarId = sidebarId;
         updateSidebarStyles();
-        getSupportFragmentManager()
-                .beginTransaction()
-                .setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)
-                .replace(R.id.fragment_container, fragment)
-                .commit();
+        LaunchConfig cfg = LaunchConfig.loadOrDefault(this, null);
+        androidx.fragment.app.FragmentTransaction tx = getSupportFragmentManager().beginTransaction();
+        if (cfg.uiAnimationsEnabled) {
+            tx.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out);
+        }
+        tx.replace(R.id.fragment_container, fragment).commit();
     }
 
     private void updateSidebarStyles() {
@@ -139,5 +159,13 @@ public class MainActivity extends AppCompatActivity {
         if (category == ContentManager.Category.RESOURCE_PACK) targetId = R.id.side_resourcepacks;
         else if (category == ContentManager.Category.SHADER_PACK) targetId = R.id.side_shaders;
         switchTo(targetId, ModsFragment.newInstance(category));
+    }
+
+    public void openInstallerScreen() {
+        switchTo(R.id.side_installer, new ComponentInstallerFragment());
+    }
+
+    public void openAboutScreen() {
+        switchTo(R.id.side_about, new AboutFragment());
     }
 }

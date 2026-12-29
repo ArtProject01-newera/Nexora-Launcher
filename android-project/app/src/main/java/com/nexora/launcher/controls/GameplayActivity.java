@@ -5,7 +5,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -20,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.button.MaterialButton;
 import com.nexora.launcher.NexoraApplication;
 import com.nexora.launcher.R;
+import com.nexora.launcher.launch.LaunchConfig;
 
 import java.util.Locale;
 
@@ -41,12 +44,16 @@ public class GameplayActivity extends AppCompatActivity {
 
     private boolean editMode = false;
     private boolean keyboardVisible = false;
+    private LaunchConfig launchConfig;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_gameplay);
-        enterFullscreenMode();
+        launchConfig = LaunchConfig.loadOrDefault(this, null);
+        if (launchConfig.fullscreenEnabled) {
+            enterFullscreenMode();
+        }
 
         layoutManager = new ControlLayoutManager(NexoraApplication.getInstance().getFileManager());
         layout = layoutManager.loadOrDefault();
@@ -88,6 +95,11 @@ public class GameplayActivity extends AppCompatActivity {
         });
 
         overlayView.bind(layout, inputController);
+        overlayView.setHapticFeedbackEnabled(launchConfig.hapticFeedbackEnabled);
+        overlayView.setVisibility(launchConfig.touchControlsEnabled ? View.VISIBLE : View.INVISIBLE);
+        if (!launchConfig.physicalMouseEnabled) {
+            findViewById(R.id.btn_toggle_mouse).setAlpha(0.55f);
+        }
         setupToolbar();
         setupSensitivityPanel();
         setupVirtualKeyboardBridge();
@@ -231,9 +243,97 @@ public class GameplayActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (launchConfig != null && launchConfig.gamepadEnabled && inputController != null
+                && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && event.getAction() == MotionEvent.ACTION_MOVE) {
+            float deadzone = launchConfig.gamepadDeadzone;
+            float sens = launchConfig.gamepadSensitivity;
+            float rx = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone);
+            float ry = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone);
+            if (rx != 0f || ry != 0f) {
+                float touchSens = (layout != null && layout.mouseSensitivity >= 0.2f) ? layout.mouseSensitivity : 1.0f;
+                float touchInvert = (layout != null && layout.invertY) ? -1.0f : 1.0f;
+                float gamepadInvert = launchConfig.gamepadInvertY ? -1.0f : 1.0f;
+                inputController.movePointer(
+                        rx * 18f * (sens / touchSens),
+                        ry * 18f * (sens / touchSens) * (gamepadInvert * touchInvert)
+                );
+            }
+            float lx = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone);
+            float ly = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone);
+            inputController.sendRawKey(GlfwKeyCodes.KEY_W, ly < -0.35f);
+            inputController.sendRawKey(GlfwKeyCodes.KEY_S, ly > 0.35f);
+            inputController.sendRawKey(GlfwKeyCodes.KEY_A, lx < -0.35f);
+            inputController.sendRawKey(GlfwKeyCodes.KEY_D, lx > 0.35f);
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (handleGamepadKey(keyCode, true, event)) return true;
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (handleGamepadKey(keyCode, false, event)) return true;
+        return super.onKeyUp(keyCode, event);
+    }
+
+    private boolean handleGamepadKey(int keyCode, boolean pressed, KeyEvent event) {
+        if (launchConfig == null || !launchConfig.gamepadEnabled || inputController == null) {
+            return false;
+        }
+        int src = event.getSource();
+        boolean fromGamepad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if (!fromGamepad) return false;
+
+        boolean nintendo = "nintendo".equals(launchConfig.gamepadButtonPreset);
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+                inputController.sendRawKey(nintendo ? GlfwKeyCodes.KEY_Q : GlfwKeyCodes.KEY_SPACE, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                inputController.sendRawKey(nintendo ? GlfwKeyCodes.KEY_SPACE : GlfwKeyCodes.KEY_Q, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                inputController.sendRawKey(GlfwKeyCodes.KEY_E, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                inputController.sendRawKey(GlfwKeyCodes.KEY_T, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                inputController.sendMouseButton(0, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                inputController.sendMouseButton(1, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL:
+                inputController.sendRawKey(GlfwKeyCodes.KEY_LEFT_CONTROL, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+                inputController.sendRawKey(GlfwKeyCodes.KEY_LEFT_SHIFT, pressed);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_START:
+                inputController.sendRawKey(GlfwKeyCodes.KEY_ESCAPE, pressed);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static float applyDeadzone(float value, float deadzone) {
+        return Math.abs(value) < deadzone ? 0f : value;
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
+        if (hasFocus && (launchConfig == null || launchConfig.fullscreenEnabled)) {
             enterFullscreenMode();
         }
     }

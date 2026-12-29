@@ -32,9 +32,10 @@ public class LwjglBridge {
 
     public PreflightResult validateBeforeLaunch(LaunchConfig config) {
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
-        if (!JavaRuntimeManager.isJavaSupportedOnAbi(config.javaMajor, caps.primaryAbi)) {
+        int effectiveJava = config.resolveEffectiveJavaMajor(config.versionId, caps.primaryAbi);
+        if (!JavaRuntimeManager.isJavaSupportedOnAbi(effectiveJava, caps.primaryAbi)) {
             return PreflightResult.fail(
-                    "Java " + config.javaMajor + " is not supported on ABI " + caps.primaryAbi + "."
+                    "Java " + effectiveJava + " is not supported on ABI " + caps.primaryAbi + "."
             );
         }
         if (!RendererProfileManager.isRendererCompatible(config.renderer, caps.primaryAbi, caps.supportsVulkan11)) {
@@ -48,7 +49,7 @@ public class LwjglBridge {
         if (provider == null) {
             return PreflightResult.fail("No MinecraftEngineProvider registered via ServiceLoader.");
         }
-        List<String> missing = provider.getMissingArtifacts(context, caps.primaryAbi, config.javaMajor);
+        List<String> missing = provider.getMissingArtifacts(context, caps.primaryAbi, effectiveJava);
         if (!missing.isEmpty()) {
             return PreflightResult.fail(
                     provider.getEngineName() + " missing artifacts: " + missing.toString()
@@ -66,10 +67,15 @@ public class LwjglBridge {
             MicrosoftAuthManager.MinecraftProfile profile
     ) {
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
-        File jreDir = runtimeManager.getRuntimeDir(config.javaMajor);
+        File jreDir = runtimeManager.resolveRuntimeDir(config, config.versionId);
         File gameRoot = NexoraApplication.getInstance().getFileManager().getRootDir();
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
         File cacheDir = context.getCacheDir();
+        try {
+            GameEnvironmentBuilder.writeMinecraftOptionsOverrides(gameRoot, config);
+        } catch (Exception ignored) {
+            // Non-fatal: continue preparing launch environment even if options.txt cannot be updated
+        }
         return GameEnvironmentBuilder.buildEnvironment(config, caps, profile, jreDir, gameRoot, nativeDir, cacheDir);
     }
 

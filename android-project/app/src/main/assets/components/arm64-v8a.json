@@ -1,0 +1,390 @@
+{
+  "schemaVersion": 2,
+  "targetAbi": "arm64-v8a",
+  "architectureLabel": "ARM64 (64-bit)",
+  "updatedAt": "2026-12-29",
+  "notes": "Strictly isolated component manifest for ARM64 (64-bit) (arm64-v8a). Every download uses pinned HTTPS official upstream hosts and SHA-256 verification. libpojavexec.so and libEGL_angle.so are NOT included here because verified prebuilt binaries are not yet published in this manifest.",
+  "components": [
+    {
+      "id": "java_8",
+      "name": "Java Runtime 8",
+      "version": "download_jre8 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre8-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre8/jre8-android-arm64.tar.xz",
+      "sha256": "9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d",
+      "sizeBytes": 28026736,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/aarch64/jli/libjli.so",
+        "lib/aarch64/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 8, GPL-2.0+CE)",
+      "dependencies": []
+    },
+    {
+      "id": "java_17",
+      "name": "Java Runtime 17",
+      "version": "download_jre17 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre17-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre17/jre17-android-arm64.tar.xz",
+      "sha256": "e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091",
+      "sizeBytes": 26900804,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 17, GPL-2.0+CE)",
+      "dependencies": []
+    },
+    {
+      "id": "java_21",
+      "name": "Java Runtime 21",
+      "version": "download_jre21 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre21-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre21/jre21-android-arm64.tar.xz",
+      "sha256": "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe",
+      "sizeBytes": 28675516,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 21, GPL-2.0+CE)",
+      "dependencies": []
+    },
+    {
+      "id": "java_25",
+      "name": "Java Runtime 25",
+      "version": "download_jre25 (2026-04-04)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "tar.xz",
+      "archiveName": "jre25-android-arm64.tar.xz",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre25/jre25-android-arm64.tar.xz",
+      "sha256": "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37",
+      "sizeBytes": 38031580,
+      "mandatory": false,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "bin/java",
+        "lib/libjli.so",
+        "lib/server/libjvm.so"
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/angelauramc-openjdk-build (ELF64 AArch64 Android OpenJDK 25 optional, GPL-2.0+CE)",
+      "dependencies": []
+    },
+    {
+      "id": "caciocavallo",
+      "name": "CacioCavallo",
+      "version": "1.10-androidnw / 1.18-tta (commit b0c24f8b)",
+      "supportedAbi": "all",
+      "archiveFormat": "multi-jar",
+      "archiveName": "caciocavallo.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "ResConfHack.jar",
+        "cacio-androidnw-1.10-SNAPSHOT.jar",
+        "cacio-shared-1.10-SNAPSHOT.jar",
+        "caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+        "caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar"
+      ],
+      "artifacts": [
+        {
+          "fileName": "ResConfHack.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/ResConfHack.jar",
+          "sha256": "9b9e0df90d3555dfbe12b01f5fe0ec4f68ae116a35bc1d0c5a1ba327dd6e2d26",
+          "sizeBytes": 12329
+        },
+        {
+          "fileName": "cacio-androidnw-1.10-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-androidnw-1.10-SNAPSHOT.jar",
+          "sha256": "6d7ff7a7c80f4a4412e8a5dea5ae6bf218985dab56b4ac61f32e39579de28633",
+          "sizeBytes": 45072
+        },
+        {
+          "fileName": "cacio-shared-1.10-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-shared-1.10-SNAPSHOT.jar",
+          "sha256": "13c8021c04d471ba4a37c9d6e02594abccbb8aae0db2d0fa656a9204c90ecdbf",
+          "sizeBytes": 102755
+        },
+        {
+          "fileName": "caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+          "sha256": "4dcbf69d8d70b27c9cb2f88dcea6f94b6eeb6d89c7282bf72d449e91fc61e63f",
+          "sizeBytes": 101584
+        },
+        {
+          "fileName": "caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+          "sha256": "0e7ffac3e7245e6894547080b1da9e9a6c8ec953c103813e24ab8be478d5c504",
+          "sizeBytes": 48586
+        }
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/Amethyst-Android pinned commit b0c24f8b7646aeda6dba23bdbb1c71d778ef904f",
+      "dependencies": [
+        "java_8"
+      ]
+    },
+    {
+      "id": "lwjgl",
+      "name": "LWJGL",
+      "version": "3.3.3 (commit b0c24f8b)",
+      "supportedAbi": "all",
+      "archiveFormat": "multi-jar",
+      "archiveName": "lwjgl.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "lwjgl.jar",
+        "lwjgl-3.3.3-merged-modules.jar",
+        "lwjgl-openal.jar",
+        "lwjgl-stb.jar",
+        "lwjgl-freetype.jar",
+        "lwjgl-lwjglx.jar"
+      ],
+      "artifacts": [
+        {
+          "fileName": "lwjgl.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl.jar",
+          "sha256": "c26bc7db30a3414d907530eb3128c582612c10674328408e560feb5444ceefd1",
+          "sizeBytes": 793777
+        },
+        {
+          "fileName": "lwjgl-3.3.3-merged-modules.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-3.3.3-merged-modules.jar",
+          "sha256": "0a97734791d9ccff1ac86db466f6aeabcf98189f9f17408b376163b63fb478ba",
+          "sizeBytes": 1081868
+        },
+        {
+          "fileName": "lwjgl-openal.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-openal.jar",
+          "sha256": "59dc4101e511eaacba1a38697b40925c7087d397fbe8d05f46b17e9eaee69e51",
+          "sizeBytes": 109538
+        },
+        {
+          "fileName": "lwjgl-stb.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-stb.jar",
+          "sha256": "7a8145cadeee92d682515c8a37d561ed594026fa9d83a6b033eeaec4a587a010",
+          "sizeBytes": 115903
+        },
+        {
+          "fileName": "lwjgl-freetype.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-freetype.jar",
+          "sha256": "a9c05ef1df10e6a5b539a64bff5532fcf1d95c699e62978ae645ccc674de6864",
+          "sizeBytes": 451815
+        },
+        {
+          "fileName": "lwjgl-lwjglx.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-lwjglx.jar",
+          "sha256": "994df565b4439c75a984b95dd4bd30486448914419e3dbd2de37c9be76431b98",
+          "sizeBytes": 237225
+        }
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/Amethyst-Android Android-patched LWJGL 3.3.3 JAR bundle (BSD-3-Clause)",
+      "dependencies": [
+        "native_libs"
+      ]
+    },
+    {
+      "id": "jna",
+      "name": "JNA",
+      "version": "5.17.0",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "aar",
+      "archiveName": "jna-5.17.0.aar",
+      "downloadUrl": "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.aar",
+      "sha256": "4dbeffffa665d97ad5aa7eee297531d3c841a86716ab7f774fd6956422b3cf38",
+      "sizeBytes": 522249,
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "classes.jar",
+        "jni/arm64-v8a/libjnidispatch.so"
+      ],
+      "status": "available",
+      "sourceNote": "Maven Central official JNA Android AAR (ELF64 AArch64 libjnidispatch.so, Apache-2.0/LGPL-2.1)",
+      "dependencies": []
+    },
+    {
+      "id": "native_libs",
+      "name": "Native Libraries",
+      "version": "gladiolus + openal-soft (b0c24f8b)",
+      "supportedAbi": "arm64-v8a",
+      "archiveFormat": "multi-bundle",
+      "archiveName": "native-libs-arm64-v8a.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "libgl4es_114.so",
+        "libopenal.so",
+        "liblwjgl.so",
+        "liblwjgl_opengl.so",
+        "liblwjgl_stb.so",
+        "liblwjgl_nanovg.so",
+        "liblwjgl_tinyfd.so",
+        "libfreetype.so",
+        "libOSMesa.so",
+        "libunpack200.so"
+      ],
+      "artifacts": [
+        {
+          "fileName": "libgl4es_114.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/libgl4es_114.so",
+          "sha256": "3dbcc87baae1436f2affb923eda053d7e256f0aa032654452e2b2092566f6b24",
+          "sizeBytes": 2649480
+        },
+        {
+          "fileName": "liblwjgl.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/liblwjgl.so",
+          "sha256": "7cd38e1550505f47a941476a8ba8be0e2341822d1d66309fc7c8afb8b6ab5c37",
+          "sizeBytes": 495456
+        },
+        {
+          "fileName": "liblwjgl_opengl.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/liblwjgl_opengl.so",
+          "sha256": "2e5b83ed440507a928306f955db73d48261a33d55f131d665df329ecb7b664e7",
+          "sizeBytes": 360280
+        },
+        {
+          "fileName": "liblwjgl_stb.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/liblwjgl_stb.so",
+          "sha256": "fbc9fb88310268f14150734a360c4e1839bd2bf81245d67b2bd4b38e63f43c46",
+          "sizeBytes": 347408
+        },
+        {
+          "fileName": "liblwjgl_nanovg.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/liblwjgl_nanovg.so",
+          "sha256": "c599b785f8d871635a53c17efdf0c3e47a7135af4bf79f1a58fc82d319ab346c",
+          "sizeBytes": 351376
+        },
+        {
+          "fileName": "liblwjgl_tinyfd.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/liblwjgl_tinyfd.so",
+          "sha256": "0da99be886e3b7f22f36616ea3425a512cf5ebdeceb40ff250ef1efb427d7f43",
+          "sizeBytes": 81912
+        },
+        {
+          "fileName": "libfreetype.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/libfreetype.so",
+          "sha256": "9caeec136f7b997423b38b857918bc5b27d421e5410d63d3bcb6447a252d9406",
+          "sizeBytes": 706136
+        },
+        {
+          "fileName": "libOSMesa.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/libOSMesa.so",
+          "sha256": "3102097de36f0d6070ad4534c017483dfa500784bcc4383725a61b2324ea2ed1",
+          "sizeBytes": 12859248
+        },
+        {
+          "fileName": "libunpack200.so",
+          "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/arm64-v8a/libunpack200.so",
+          "sha256": "3b889feca8064c58546b3b599b2b4ef0f38c2736df08b6b26ba908f8f44568de",
+          "sizeBytes": 182864
+        },
+        {
+          "fileName": "openal-soft-release.aar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/libs/openal-soft-release.aar",
+          "sha256": "45e630695b6b4c6506704330bf4da80a605b445ea5d187d7b71a370aab5494ea",
+          "sizeBytes": 2895870
+        }
+      ],
+      "status": "available",
+      "sourceNote": "PojavLauncher (tag gladiolus) ELF64 AArch64 .so + AngelAuraMC/Amethyst-Android openal-soft-release.aar (b0c24f8b). Catatan: libpojavexec.so tetap harus dikompilasi via NDK.",
+      "dependencies": []
+    },
+    {
+      "id": "launcher_components",
+      "name": "Launcher Components",
+      "version": "b0c24f8b (Amethyst-Android)",
+      "supportedAbi": "all",
+      "archiveFormat": "multi-jar",
+      "archiveName": "nexora-launcher-components.zip",
+      "mandatory": true,
+      "minAndroidApi": 21,
+      "requiredFiles": [
+        "MioLibPatcher/MioLibPatcher.jar",
+        "arc_dns_injector/arc_dns_injector.jar",
+        "forge_installer/forge_installer.jar",
+        "methods_injector_agent/lwjgl2_methods_injector.jar",
+        "methods_injector_agent/methods_injector_agent.jar",
+        "security/log4j-rce-patch-1.12.xml",
+        "security/log4j-rce-patch-1.21.2.xml",
+        "security/log4j-rce-patch-1.7.xml"
+      ],
+      "artifacts": [
+        {
+          "fileName": "MioLibPatcher/MioLibPatcher.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/MioLibPatcher/MioLibPatcher.jar",
+          "sha256": "930d079a3e9ee09ba7cf8c021024431b6fb578fe367392e81a8f4bd009ef3312",
+          "sizeBytes": 809990
+        },
+        {
+          "fileName": "arc_dns_injector/arc_dns_injector.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/arc_dns_injector/arc_dns_injector.jar",
+          "sha256": "f89fb3c16c9b0c55421f96f57258298b6dc5553bfa45822fc74021f767dab8f5",
+          "sizeBytes": 12324
+        },
+        {
+          "fileName": "forge_installer/forge_installer.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/forge_installer/forge_installer.jar",
+          "sha256": "36375fcc980a15ca93b37852169754017c6ce5389356f66a27ab136dfe05a4a3",
+          "sizeBytes": 80817
+        },
+        {
+          "fileName": "methods_injector_agent/lwjgl2_methods_injector.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/methods_injector_agent/lwjgl2_methods_injector.jar",
+          "sha256": "bf0e62c479163a05e77991b876cd9a00b962a3f25428c9c59b8c362e381a37e1",
+          "sizeBytes": 8730
+        },
+        {
+          "fileName": "methods_injector_agent/methods_injector_agent.jar",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/methods_injector_agent/methods_injector_agent.jar",
+          "sha256": "c264b5cd2cf55dbe98d490f75a5a53b97e618ec644c6f8369c60f72bb251ca2f",
+          "sizeBytes": 13911
+        },
+        {
+          "fileName": "security/log4j-rce-patch-1.12.xml",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.12.xml",
+          "sha256": "6b25fd25687d81fcac656b2f154e14f634aa021ac65dcdbd95a57e9ffe15be62",
+          "sizeBytes": 1082
+        },
+        {
+          "fileName": "security/log4j-rce-patch-1.21.2.xml",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.21.2.xml",
+          "sha256": "552176d92572b9e7ca0dc462442f1e8319e379ff009e5593226b8e83a4866ee8",
+          "sizeBytes": 1239
+        },
+        {
+          "fileName": "security/log4j-rce-patch-1.7.xml",
+          "downloadUrl": "https://raw.githubusercontent.com/AngelAuraMC/Amethyst-Android/b0c24f8b7646aeda6dba23bdbb1c71d778ef904f/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.7.xml",
+          "sha256": "c5d65e1b2ff7b12ceb73b0064fe65e39da83042e820811db002b10d3e99229c7",
+          "sizeBytes": 1155
+        }
+      ],
+      "status": "available",
+      "sourceNote": "AngelAuraMC/Amethyst-Android pinned commit b0c24f8b7646aeda6dba23bdbb1c71d778ef904f (patcher, injectors, log4j security XMLs)",
+      "dependencies": [
+        "java_17"
+      ]
+    }
+  ]
+}

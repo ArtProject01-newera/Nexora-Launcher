@@ -83,24 +83,35 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
     public InitCheckReport runInitializationDiagnostics(Context context, LaunchConfig config) {
         AbiDetector.DeviceCapabilities caps = AbiDetector.detect(context);
         JavaRuntimeManager jrm = new JavaRuntimeManager(context);
+        int effectiveJava = config.resolveEffectiveJavaMajor(config.versionId, caps.primaryAbi);
         RendererProfileManager.RendererSpec rSpec =
-                RendererProfileManager.buildSpec(config.renderer, caps.primaryAbi);
+                RendererProfileManager.buildSpec(config, caps.primaryAbi);
 
         List<String> lines = new ArrayList<>();
         lines.add("ABI: " + caps.primaryAbi + " (OpenJDK arch=" + caps.openJdkArch
                 + ", LWJGL arch=" + caps.lwjglArch + ", Vulkan1.1=" + caps.supportsVulkan11 + ")");
 
-        boolean javaOk = JavaRuntimeManager.isJavaSupportedOnAbi(config.javaMajor, caps.primaryAbi)
-                && jrm.isRuntimeComplete(config.javaMajor);
-        lines.add("OpenJDK " + config.javaMajor + ": " + (javaOk ? "READY" : "MISSING " + jrm.getMissingRuntimeFiles(config.javaMajor)));
+        JavaRuntimeManager.RuntimeEntry activeRt = jrm.resolveRuntimeEntry(config, config.versionId);
+        boolean javaOk = activeRt != null && activeRt.complete && activeRt.compatibleWithDevice;
+        String javaLabel = activeRt != null ? activeRt.displayName : ("OpenJDK " + effectiveJava);
+        lines.add(javaLabel + (config.autoSelectJava ? " [AUTO]" : "")
+                + " (" + (activeRt != null ? activeRt.abiLabel : caps.primaryAbi) + ")"
+                + ": " + (javaOk ? "READY" : "MISSING " + (activeRt != null ? activeRt.missingFiles : jrm.getMissingRuntimeFiles(effectiveJava))));
 
         boolean rendererCompat = RendererProfileManager.isRendererCompatible(
                 config.renderer, caps.primaryAbi, caps.supportsVulkan11);
         lines.add("Renderer " + config.renderer.name() + " (" + rSpec.licenseSpdx + "): "
                 + (rendererCompat ? "ENV READY (" + rSpec.lwjglOpenGlLibName + ")" : "INCOMPATIBLE WITH ABI/GPU"));
 
-        Map<String, String> audioEnv = OpenAlAudioConfigurator.buildEnv(config.audioEnabled, caps.androidApiLevel >= 27);
-        lines.add("OpenAL Soft (" + OpenAlAudioConfigurator.LICENSE_SPDX + "): drivers=" + audioEnv.get("ALSOFT_DRIVERS"));
+        Map<String, String> audioEnv = OpenAlAudioConfigurator.buildEnv(
+                config.audioEnabled,
+                config.audioBackend,
+                config.audioBufferSize,
+                caps.androidApiLevel >= 27
+        );
+        lines.add("OpenAL Soft (" + OpenAlAudioConfigurator.LICENSE_SPDX + "): drivers="
+                + audioEnv.get("ALSOFT_DRIVERS")
+                + ", buffer=" + (audioEnv.get("ALSOFT_PERIOD_SIZE") != null ? audioEnv.get("ALSOFT_PERIOD_SIZE") : "off"));
 
         List<String> loadOrder = NativeLibraryLoader.defaultLoadOrder(rSpec.nativeLibName);
         List<NativeLibraryLoader.LoadResult> loadResults = NativeLibraryLoader.loadOrdered(context, loadOrder);

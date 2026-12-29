@@ -25,15 +25,26 @@ public class CrashReportCollector {
 
     private final MinecraftFileManager fileManager;
     private Thread.UncaughtExceptionHandler defaultHandler;
+    private volatile boolean captureEnabled = true;
 
     public CrashReportCollector(MinecraftFileManager fileManager) {
         this.fileManager = fileManager;
     }
 
+    public void setCaptureEnabled(boolean enabled) {
+        this.captureEnabled = enabled;
+    }
+
+    public boolean isCaptureEnabled() {
+        return captureEnabled;
+    }
+
     public void installUncaughtHandler() {
         defaultHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-            writeCrashReport(thread, throwable);
+            if (captureEnabled) {
+                writeCrashReport(thread, throwable);
+            }
             if (defaultHandler != null) {
                 defaultHandler.uncaughtException(thread, throwable);
             }

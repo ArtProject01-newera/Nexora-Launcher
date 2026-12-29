@@ -38,14 +38,13 @@ android {
         buildConfigField 'String', 'MODRINTH_API_URL', '"https://api.modrinth.com/v2"'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        // Strip unused library translations (keep English and Indonesian) to shrink APK size.
+        resourceConfigurations += ['en', 'id']
     }
 
-    // Separate per-architecture builds — NEVER bundle ARM64 and ARMv7 in a single APK.
-    // Produces 4 strictly isolated APKs:
-    //   1. NEXORA-ARM64-Debug.apk   (arm64-v8a, debuggable, verbose logs & crash diagnostics)
-    //   2. NEXORA-ARM64-Release.apk (arm64-v8a, R8 optimized, release keystore signed)
-    //   3. NEXORA-ARMv7-Debug.apk   (armeabi-v7a, debuggable, verbose logs & crash diagnostics)
-    //   4. NEXORA-ARMv7-Release.apk (armeabi-v7a, R8 optimized, release keystore signed)
+    // Separate per-architecture builds plus an optional Universal ARM64+ARMv7 shell build.
+    // ARM64 and ARMv7 flavors stay strictly isolated (never mix 32-bit and 64-bit native binaries).
+    // Universal APK excludes x86/x86_64 and selects the exact ABI manifest at runtime via AbiDetector.
     flavorDimensions 'arch'
     productFlavors {
         arm64 {
@@ -87,6 +86,25 @@ android {
                 }
             }
         }
+        universal {
+            dimension 'arch'
+            versionCode baseVersionCode * 10 + 3
+            buildConfigField 'String', 'TARGET_ABI', '""'
+            buildConfigField 'String', 'TARGET_ARCH_LABEL', '"Universal (ARM64 + ARMv7)"'
+            buildConfigField 'int', 'MAX_RAM_MB', '8192'
+            ndk {
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
+            packaging {
+                jniLibs {
+                    excludes += [
+                            'lib/armeabi/**',
+                            'lib/x86/**',
+                            'lib/x86_64/**'
+                    ]
+                }
+            }
+        }
     }
 
     sourceSets {
@@ -97,6 +115,10 @@ android {
         armv7 {
             jniLibs.srcDirs = ['src/armv7/jniLibs']
             assets.srcDirs = ['src/armv7/assets']
+        }
+        universal {
+            // Reuses main per-ABI manifests and only includes ABI-matched jniLibs if NDK is enabled.
+            jniLibs.srcDirs = ['src/arm64/jniLibs', 'src/armv7/jniLibs']
         }
     }
 
@@ -127,6 +149,7 @@ android {
             debuggable false
             minifyEnabled true
             shrinkResources true
+            crunchPngs true
             buildConfigField 'boolean', 'ENABLE_VERBOSE_LOGS', 'false'
             buildConfigField 'boolean', 'ENABLE_CRASH_DETAILS', 'false'
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -139,7 +162,14 @@ android {
 
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            def archTag = variant.flavorName == 'arm64' ? 'ARM64' : 'ARMv7'
+            def archTag
+            if (variant.flavorName == 'arm64') {
+                archTag = 'ARM64'
+            } else if (variant.flavorName == 'armv7') {
+                archTag = 'ARMv7'
+            } else {
+                archTag = 'Universal'
+            }
             def typeTag = variant.buildType.name == 'release' ? 'Release' : 'Debug'
             outputFileName = "NEXORA-${archTag}-${typeTag}.apk"
         }
@@ -159,6 +189,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging true
+            pickFirsts += []
         }
     }
 
@@ -175,7 +206,10 @@ android {
 // Strict release keystore gate: refuses to produce public Release APKs with debug/missing keystore
 // when -Pnexora.requireReleaseSigning=true (enabled by default in CI).
 tasks.configureEach { task ->
-    if (task.name in ['packageArm64Release', 'packageArmv7Release', 'assembleArm64Release', 'assembleArmv7Release']) {
+    if (task.name in [
+            'packageArm64Release', 'packageArmv7Release', 'packageUniversalRelease',
+            'assembleArm64Release', 'assembleArmv7Release', 'assembleUniversalRelease'
+    ]) {
         task.doFirst {
             if (requireReleaseSigning && !hasReleaseKeystore) {
                 throw new GradleException(

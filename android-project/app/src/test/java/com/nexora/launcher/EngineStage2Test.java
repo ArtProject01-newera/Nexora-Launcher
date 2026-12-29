@@ -27,6 +27,48 @@ public class EngineStage2Test {
         assertEquals("arm32", AbiDetector.mapAbiToLwjglArch("armeabi-v7a"));
         assertEquals("lib/server/libjvm.so", AbiDetector.getJvmLibSubpath("arm64-v8a"));
         assertEquals("lib/client/libjvm.so", AbiDetector.getJvmLibSubpath("armeabi-v7a"));
+
+        // ARM64 device exposing 32-bit compatibility MUST be classified as ARM64
+        assertEquals(
+                AbiDetector.Architecture.ARM64,
+                AbiDetector.classifyArchitecture(
+                        new String[]{"arm64-v8a", "armeabi-v7a", "armeabi"},
+                        new String[]{"arm64-v8a"},
+                        new String[]{"armeabi-v7a", "armeabi"}
+                )
+        );
+        assertEquals(
+                AbiDetector.Architecture.ARM64,
+                AbiDetector.classifyArchitecture(
+                        new String[]{"armeabi-v7a", "arm64-v8a"},
+                        new String[]{"arm64-v8a"},
+                        new String[]{"armeabi-v7a"}
+                )
+        );
+        assertEquals(
+                "arm64-v8a",
+                AbiDetector.resolvePrimaryAndroidAbi(
+                        new String[]{"armeabi-v7a", "arm64-v8a"},
+                        new String[]{"arm64-v8a"},
+                        new String[]{"armeabi-v7a"}
+                )
+        );
+        assertEquals(
+                AbiDetector.Architecture.ARMV7,
+                AbiDetector.classifyArchitecture(
+                        new String[]{"armeabi-v7a", "armeabi"},
+                        new String[0],
+                        new String[]{"armeabi-v7a", "armeabi"}
+                )
+        );
+        assertEquals(
+                AbiDetector.Architecture.UNSUPPORTED,
+                AbiDetector.classifyArchitecture(
+                        new String[]{"x86_64", "x86"},
+                        new String[]{"x86_64"},
+                        new String[]{"x86"}
+                )
+        );
     }
 
     @Test
@@ -36,6 +78,12 @@ public class EngineStage2Test {
         assertTrue(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.ZINK, "arm64-v8a", true));
         assertFalse(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.ZINK, "arm64-v8a", false));
         assertFalse(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.ZINK, "armeabi-v7a", true));
+        assertFalse(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.ANGLE, "arm64-v8a", false, 2));
+        assertTrue(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.ANGLE, "arm64-v8a", false, 3));
+        assertFalse(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.VIRGL, "armeabi-v7a", false, 2));
+        assertTrue(RendererProfileManager.isRendererCompatible(LaunchConfig.Renderer.VIRGL, "armeabi-v7a", false, 3));
+        assertEquals("libOSMesa.so", RendererProfileManager.getCandidateLibraryFiles(LaunchConfig.Renderer.ZINK)[0]);
+        assertEquals("libOSMesa.so", RendererProfileManager.buildSpec(LaunchConfig.Renderer.ZINK, "arm64-v8a").lwjglOpenGlLibName);
     }
 
     @Test

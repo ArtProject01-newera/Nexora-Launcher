@@ -16,16 +16,34 @@ public class OpenAlAudioConfigurator {
     private OpenAlAudioConfigurator() {}
 
     public static Map<String, String> buildEnv(boolean audioEnabled, boolean useAAudioOnApi27Plus) {
+        return buildEnv(audioEnabled, "auto", 1024, useAAudioOnApi27Plus);
+    }
+
+    public static Map<String, String> buildEnv(
+            boolean audioEnabled,
+            String backend,
+            int periodSize,
+            boolean useAAudioOnApi27Plus
+    ) {
         Map<String, String> env = new LinkedHashMap<>();
-        if (!audioEnabled) {
+        if (!audioEnabled || "null".equals(backend)) {
             env.put("ALSOFT_DRIVERS", "null");
             env.put("ALSOFT_LOGLEVEL", "0");
             return env;
         }
-        // OpenSL ES works across Android 5.0+ (API 21); AAudio optionally preferred on newer Android.
-        env.put("ALSOFT_DRIVERS", useAAudioOnApi27Plus ? "oboe,opensl" : "opensl");
+        String driver;
+        if ("opensl".equals(backend)) {
+            driver = "opensl";
+        } else if ("oboe".equals(backend)) {
+            driver = useAAudioOnApi27Plus ? "oboe,opensl" : "opensl";
+        } else {
+            // OpenSL ES works across Android 5.0+ (API 21); AAudio optionally preferred on newer Android.
+            driver = useAAudioOnApi27Plus ? "oboe,opensl" : "opensl";
+        }
+        int safePeriod = (periodSize == 512 || periodSize == 1024 || periodSize == 2048) ? periodSize : 1024;
+        env.put("ALSOFT_DRIVERS", driver);
         env.put("ALSOFT_LOGLEVEL", "1");
-        env.put("ALSOFT_PERIOD_SIZE", "1024");
+        env.put("ALSOFT_PERIOD_SIZE", String.valueOf(safePeriod));
         env.put("ALSOFT_PERIODS", "3");
         return env;
     }

@@ -84,17 +84,91 @@ public class ComponentDownloaderTest {
         assertTrue(arm64.get("caciocavallo").hasVerifiedDownload());
         assertTrue(arm64.get("lwjgl").hasVerifiedDownload());
         assertTrue(arm64.get("jna").hasVerifiedDownload());
-        assertTrue(arm64.get("native_libs").isBlocked());
-        assertTrue(arm64.get("launcher_components").isBlocked());
+        assertTrue(arm64.get("native_libs").hasVerifiedDownload());
+        assertFalse(arm64.get("native_libs").isBlocked());
+        assertTrue(arm64.get("native_libs").requiredFiles.contains("libgl4es_114.so"));
+        assertTrue(arm64.get("native_libs").requiredFiles.contains("libopenal.so"));
+        assertTrue(arm64.get("launcher_components").hasVerifiedDownload());
+        assertFalse(arm64.get("launcher_components").isBlocked());
+        assertEquals(8, arm64.get("launcher_components").artifacts.size());
 
         Map<String, ComponentDownloadManifest.ManifestComponent> armv7 =
                 manifest.resolveForAbi("armeabi-v7a", 29);
         assertTrue(armv7.get("java_8").hasVerifiedDownload());
         assertTrue(armv7.get("java_17").hasVerifiedDownload());
-        assertFalse("Java 21 must not be listed for ARMv7", armv7.containsKey("java_21"));
-        assertFalse("Java 25 must not be listed for ARMv7", armv7.containsKey("java_25"));
+        assertTrue(armv7.get("java_21").hasVerifiedDownload());
+        assertTrue(armv7.get("java_21").mandatory);
+        assertTrue(armv7.get("java_21").downloadUrl.contains("jre21-android-arm.tar.xz"));
+        assertFalse("ARMv7 Java 21 must never use ARM64 URL", armv7.get("java_21").downloadUrl.contains("arm64"));
+        assertTrue(armv7.get("java_21").requiredFiles.contains("lib/client/libjvm.so"));
+        assertTrue(armv7.get("java_25").hasVerifiedDownload());
+        assertFalse("Java 25 must stay optional on ARMv7", armv7.get("java_25").mandatory);
+        assertTrue(armv7.get("java_25").downloadUrl.contains("jre25-android-arm.tar.xz"));
+        assertFalse("ARMv7 Java 25 must never use ARM64 URL", armv7.get("java_25").downloadUrl.contains("arm64"));
+        assertTrue("Verified ARMv7 Java 25 ships server VM", armv7.get("java_25").requiredFiles.contains("lib/server/libjvm.so"));
         assertTrue(armv7.get("jna").hasVerifiedDownload());
         assertTrue(armv7.get("jna").requiredFiles.contains("jni/armeabi-v7a/libjnidispatch.so"));
+        assertTrue(armv7.get("native_libs").hasVerifiedDownload());
+        assertFalse(armv7.get("native_libs").isBlocked());
+        for (ComponentDownloadManifest.ArtifactEntry art : armv7.get("native_libs").artifacts) {
+            assertFalse("ARMv7 native lib must never use arm64 URL: " + art.downloadUrl,
+                    art.downloadUrl.contains("arm64-v8a"));
+        }
+        assertTrue(armv7.get("launcher_components").hasVerifiedDownload());
+        assertFalse(armv7.get("launcher_components").isBlocked());
+    }
+
+    @Test
+    public void validatesSeparatePerAbiManifestsAndDependencies() throws Exception {
+        assertEquals("arm64-v8a.json", ComponentDownloadManifest.manifestFileForAbi("arm64-v8a"));
+        assertEquals("armeabi-v7a.json", ComponentDownloadManifest.manifestFileForAbi("armeabi-v7a"));
+
+        for (String abi : new String[]{"arm64-v8a", "armeabi-v7a"}) {
+            String fileName = ComponentDownloadManifest.manifestFileForAbi(abi);
+            File[] candidates = new File[]{
+                    new File("src/main/assets/components/" + fileName),
+                    new File("app/src/main/assets/components/" + fileName)
+            };
+            File chosen = null;
+            for (File c : candidates) {
+                if (c.exists() && c.isFile()) {
+                    chosen = c;
+                    break;
+                }
+            }
+            assertNotNull(fileName + " must exist in app/src/main/assets/components/", chosen);
+            String json;
+            try (FileInputStream fis = new FileInputStream(chosen);
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                json = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+            ComponentDownloadManifest manifest = ComponentDownloadManifest.parse(json);
+            assertEquals(abi, manifest.getTargetAbi());
+            Map<String, ComponentDownloadManifest.ManifestComponent> resolved = manifest.resolveForAbi(abi, 21);
+            assertEquals(9, resolved.size());
+            assertTrue(resolved.get("lwjgl").dependencies.contains("native_libs"));
+            assertTrue(resolved.get("launcher_components").dependencies.contains("java_17"));
+            for (ComponentDownloadManifest.ManifestComponent comp : resolved.values()) {
+                assertTrue(comp.id + " must have verified download for " + abi, comp.hasVerifiedDownload());
+                assertNotNull(comp.dependencies);
+                for (ComponentDownloadManifest.ArtifactEntry art : comp.getVerifiedArtifacts()) {
+                    if ("armeabi-v7a".equals(abi)) {
+                        assertFalse("ARMv7 manifest must never contain arm64 URL: " + art.downloadUrl,
+                                art.downloadUrl.contains("arm64"));
+                    } else {
+                        assertFalse("ARM64 manifest must never contain android-arm.tar.xz URL: " + art.downloadUrl,
+                                art.downloadUrl.contains("android-arm.tar.xz"));
+                        assertFalse("ARM64 manifest must never contain armeabi-v7a URL: " + art.downloadUrl,
+                                art.downloadUrl.contains("armeabi-v7a"));
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -212,13 +286,71 @@ public class ComponentDownloaderTest {
         assertTrue(jdk8Armv7.contains("lib/aarch32/jli/libjli.so"));
         assertTrue(jdk8Armv7.contains("lib/aarch32/client/libjvm.so"));
 
+        List<String> jdk25Armv7 = Arrays.asList(JavaRuntimeManager.getRequiredRuntimeFiles(25, "armeabi-v7a"));
+        assertTrue(jdk25Armv7.contains("bin/java"));
+        assertTrue(jdk25Armv7.contains("lib/libjli.so"));
+        assertTrue(jdk25Armv7.contains("lib/server/libjvm.so"));
+
         List<ComponentInstallerManager.ComponentSpec> armv7 =
                 ComponentInstallerManager.buildCatalogForAbi("armeabi-v7a");
         for (ComponentInstallerManager.ComponentSpec spec : armv7) {
-            if ("java_21".equals(spec.id) || "java_25".equals(spec.id)) {
-                assertFalse("Java " + spec.javaMajor + " must not be mandatory on ARMv7", spec.mandatory);
-                assertFalse("Java " + spec.javaMajor + " must not be supported on ARMv7", spec.supportedOnAbi);
+            if ("java_21".equals(spec.id)) {
+                assertTrue("Java 21 is supported on ARMv7 via verified ELF32 build", spec.supportedOnAbi);
+                assertTrue("Java 21 is mandatory on ARMv7", spec.mandatory);
+            } else if ("java_25".equals(spec.id)) {
+                assertTrue("Java 25 is supported on ARMv7 via verified ELF32 build", spec.supportedOnAbi);
+                assertFalse("Java 25 must stay optional on ARMv7", spec.mandatory);
             }
+        }
+    }
+
+    @Test
+    public void verifiesElfAbiHeaderGuard() throws Exception {
+        File tmpDir = new File(System.getProperty("java.io.tmpdir"), "nexora_elf_test_" + System.nanoTime());
+        assertTrue(tmpDir.mkdirs());
+        try {
+            File arm64Elf = new File(tmpDir, "libtest64.so");
+            byte[] h64 = new byte[20];
+            h64[0] = 0x7f; h64[1] = 'E'; h64[2] = 'L'; h64[3] = 'F';
+            h64[4] = 2; // ELF64
+            h64[5] = 1; // little-endian
+            h64[18] = (byte) 183; h64[19] = 0; // EM_AARCH64
+            try (FileOutputStream fos = new FileOutputStream(arm64Elf)) {
+                fos.write(h64);
+            }
+
+            File armv7Elf = new File(tmpDir, "libtest32.so");
+            byte[] h32 = new byte[20];
+            h32[0] = 0x7f; h32[1] = 'E'; h32[2] = 'L'; h32[3] = 'F';
+            h32[4] = 1; // ELF32
+            h32[5] = 1; // little-endian
+            h32[18] = 40; h32[19] = 0; // EM_ARM
+            try (FileOutputStream fos = new FileOutputStream(armv7Elf)) {
+                fos.write(h32);
+            }
+
+            ComponentInstallerManager.verifyElfAbiOrFail(arm64Elf, "arm64-v8a");
+            ComponentInstallerManager.verifyElfAbiOrFail(armv7Elf, "armeabi-v7a");
+
+            try {
+                ComponentInstallerManager.verifyElfAbiOrFail(arm64Elf, "armeabi-v7a");
+                fail("ARM64 ELF must be rejected on ARMv7");
+            } catch (SecurityException expected) {
+                // expected
+            }
+
+            try {
+                ComponentInstallerManager.verifyElfAbiOrFail(armv7Elf, "arm64-v8a");
+                fail("ARMv7 ELF must be rejected on ARM64");
+            } catch (SecurityException expected) {
+                // expected
+            }
+        } finally {
+            File[] files = tmpDir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            tmpDir.delete();
         }
     }
 }

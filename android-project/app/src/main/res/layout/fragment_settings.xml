@@ -1,151 +1,271 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<!-- Portrait / compact phone layout: stacked header + horizontal category pills + rounded detail card -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settings_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/nexora_bg_canvas"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
 
+    <!-- Top Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="20dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_set_general"
+            android:tint="@color/nexora_accent_bright" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Settings"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Configure launcher preferences and game settings."
+                android:textColor="@color/nexora_text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
 
         <TextView
+            android:id="@+id/txt_settings_saved_pill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Launch &amp; Runtime Settings"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Memory, renderer, Java runtime, and audio preferences. Architecture is detected automatically."
-            android:textColor="@color/nexora_text_secondary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/txt_ram_value"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Allocated RAM: 2048 MB"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="13sp" />
-
-        <SeekBar
-            android:id="@+id/seek_ram_mb"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:max="8192"
-            android:progress="2048" />
-
-        <TextView
-            android:id="@+id/txt_res_value"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Resolution Scale: 85%"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="13sp" />
-
-        <SeekBar
-            android:id="@+id/seek_resolution"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:max="100"
-            android:progress="85" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="OpenGL Renderer"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="13sp" />
-
-        <Spinner
-            android:id="@+id/spinner_renderer"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_log_surface"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Java Runtime Version"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="13sp" />
-
-        <Spinner
-            android:id="@+id/spinner_java"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_log_surface"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Custom JVM Arguments"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="13sp" />
-
-        <EditText
-            android:id="@+id/edit_jvm_args"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_log_surface"
-            android:fontFamily="monospace"
-            android:hint="-XX:+UseG1GC"
-            android:inputType="textNoSuggestions"
-            android:minHeight="48dp"
-            android:padding="12dp"
-            android:textColor="@color/nexora_text_primary"
-            android:textColorHint="@color/nexora_text_secondary"
-            android:textSize="12sp" />
-
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/switch_audio"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="14dp"
-            android:checked="true"
-            android:text="Enable OpenAL Soft Audio (OpenSL ES)"
-            android:textColor="@color/nexora_text_primary" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_save_settings"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="18dp"
-            android:backgroundTint="@color/nexora_accent"
-            android:text="@string/action_save_settings"
-            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_settings_badge"
+            android:paddingStart="9dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="4dp"
+            android:text="Saved"
+            android:textColor="@color/nexora_ok"
+            android:textSize="10sp"
             android:textStyle="bold"
-            app:cornerRadius="10dp" />
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- ABI Pill + Search Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_settings_abi_pill"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_set_android" />
+
+            <TextView
+                android:id="@+id/txt_header_hw_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="monospace"
+                android:text="ARM64 | Android"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_settings_search"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_set_search" />
+
+            <EditText
+                android:id="@+id/edit_settings_search"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="Search settings..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:textColor="@color/nexora_text_primary"
+                android:textColorHint="@color/nexora_text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btn_clear_search"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:gravity="center"
+                android:text="×"
+                android:textColor="@color/nexora_text_secondary"
+                android:textSize="15sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Horizontal Scrollable Category Bar (Portrait) -->
+    <HorizontalScrollView
+        android:id="@+id/settings_compact_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/container_categories_compact"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <!-- Hidden sidebar container IDs kept consistent across responsive qualifiers -->
+    <LinearLayout
+        android:id="@+id/settings_sidebar_pane"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/container_categories"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
 
         <TextView
-            android:id="@+id/txt_settings_feedback"
+            android:id="@+id/txt_sidebar_hw_ram"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- Detail Scrollable Panel -->
+    <ScrollView
+        android:id="@+id/scroll_settings_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:scrollbars="none">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textColor="@color/nexora_accent"
-            android:textSize="12sp" />
+            android:orientation="vertical"
+            android:paddingBottom="16dp">
 
-    </LinearLayout>
-</ScrollView>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_settings_panel_card"
+                android:orientation="vertical">
+
+                <!-- Category Card Header -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="18dp"
+                    android:paddingTop="14dp"
+                    android:paddingEnd="18dp"
+                    android:paddingBottom="12dp">
+
+                    <ImageView
+                        android:id="@+id/img_settings_cat_icon"
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_set_general"
+                        android:tint="@color/nexora_accent_bright" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/txt_settings_cat_title"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="General"
+                            android:textColor="@color/nexora_text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txt_settings_cat_desc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:text="Launcher preferences and device defaults."
+                            android:textColor="@color/nexora_text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginEnd="18dp"
+                    android:background="@color/nexora_divider" />
+
+                <LinearLayout
+                    android:id="@+id/container_settings_items"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="10dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/container_settings_footer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

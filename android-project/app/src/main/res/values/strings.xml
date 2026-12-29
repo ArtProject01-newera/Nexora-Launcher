@@ -28,4 +28,5 @@
     <string name="tab_all">All</string>
     <string name="oauth_setup_hint">Configure MICROSOFT_CLIENT_ID via environment variable at build time (Azure Public Client / Device Code flow). Passwords are never requested or stored.</string>
     <string name="engine_notice">Engine slot ready (MinecraftEngineProvider / ServiceLoader). Attach audited PojavLauncher/LWJGL3 native .so libraries and OpenJDK runtimes to launch.</string>
+    <string name="settings_more_actions">More actions</string>
 </resources>

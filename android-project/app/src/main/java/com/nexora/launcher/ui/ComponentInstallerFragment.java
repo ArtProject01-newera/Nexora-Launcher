@@ -257,6 +257,12 @@ public class ComponentInstallerFragment extends Fragment {
                     break;
                 case DOWNLOADING:
                     label = "DOWNLOADING " + st.downloadPercent + "%";
+                    if (st.packageSizeBytes > 0 && st.downloadedBytes > 0) {
+                        detailView.setText("DOWNLOADING " + st.downloadPercent + "% ("
+                                + ComponentDownloadManager.formatBytes(st.downloadedBytes)
+                                + " / " + ComponentDownloadManager.formatBytes(st.packageSizeBytes)
+                                + " · " + ComponentDownloadManager.formatSpeed(st.speedBytesPerSec) + ")");
+                    }
                     dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_accent_bright);
                     textColor = dotColor;
                     spinner.setVisibility(View.VISIBLE);
@@ -280,7 +286,7 @@ public class ComponentInstallerFragment extends Fragment {
                     btnRetry.setVisibility(View.GONE);
                     break;
                 case FAILED:
-                    label = "FAILED";
+                    label = "ERROR";
                     dotColor = ContextCompat.getColor(requireContext(), R.color.nexora_danger);
                     textColor = dotColor;
                     spinner.setVisibility(View.GONE);

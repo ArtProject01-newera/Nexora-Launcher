@@ -129,10 +129,13 @@ public class DashboardFragment extends Fragment {
         String abi = runtimeManager.getPrimaryAbi();
         List<Integer> runtimes = runtimeManager.getInstalledJavaMajors();
         LaunchConfig cfg = LaunchConfig.loadOrDefault(requireContext(), chosen);
+        int effectiveJava = cfg.resolveEffectiveJavaMajor(chosen, abi);
+        String fpsText = cfg.fpsLimit <= 0 ? "Unlimited" : (cfg.fpsLimit + " FPS");
         txtRuntimeSummary.setText(
                 "ABI: " + abi + " · Renderer: " + cfg.renderer.name()
-                        + " · RAM: " + cfg.allocatedRamMb + " MB\nInstalled JRE: "
-                        + (runtimes.isEmpty() ? "None yet" : runtimes.toString())
+                        + " · RAM: " + cfg.minRamMb + "-" + cfg.allocatedRamMb + " MB · " + fpsText
+                        + "\nJava " + effectiveJava + (cfg.autoSelectJava ? " (Auto)" : " (Manual)")
+                        + " · Installed JRE: " + (runtimes.isEmpty() ? "None yet" : runtimes.toString())
         );
     }
 
@@ -189,6 +192,26 @@ public class DashboardFragment extends Fragment {
             return;
         }
         LaunchConfig config = LaunchConfig.loadOrDefault(requireContext(), versionId);
+        if (config.confirmBeforeLaunch) {
+            int effectiveJava = config.resolveEffectiveJavaMajor(versionId, runtimeManager.getPrimaryAbi());
+            new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle("Jalankan Minecraft " + versionId + "?")
+                    .setMessage("Java " + effectiveJava
+                            + " · RAM " + config.minRamMb + "–" + config.allocatedRamMb + " MB"
+                            + "\nRenderer: " + config.renderer.displayName)
+                    .setPositiveButton("Jalankan", (d, w) -> proceedWithLaunch(versionId, config, profile))
+                    .setNegativeButton("Batal", null)
+                    .show();
+            return;
+        }
+        proceedWithLaunch(versionId, config, profile);
+    }
+
+    private void proceedWithLaunch(
+            String versionId,
+            LaunchConfig config,
+            MicrosoftAuthManager.MinecraftProfile profile
+    ) {
         LwjglBridge.PreflightResult check = lwjglBridge.validateBeforeLaunch(config);
         if (!check.ready) {
             appendLog("Launch blocked — " + check.reason);

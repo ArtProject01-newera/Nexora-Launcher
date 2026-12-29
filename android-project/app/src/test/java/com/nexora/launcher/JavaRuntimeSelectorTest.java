@@ -25,9 +25,12 @@ public class JavaRuntimeSelectorTest {
         assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(8, "arm64-v8a"));
         assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(17, "arm64-v8a"));
         assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(21, "arm64-v8a"));
+        assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(25, "arm64-v8a"));
 
         assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(8, "armeabi-v7a"));
         assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(17, "armeabi-v7a"));
-        assertFalse(JavaRuntimeManager.isJavaSupportedOnAbi(21, "armeabi-v7a"));
+        assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(21, "armeabi-v7a"));
+        assertTrue(JavaRuntimeManager.isJavaSupportedOnAbi(25, "armeabi-v7a"));
+        assertFalse(JavaRuntimeManager.isJavaSupportedOnAbi(21, "x86"));
     }
 }

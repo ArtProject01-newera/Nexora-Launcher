@@ -29,7 +29,8 @@ public class MinecraftFileManager {
                 getScreenshotsDir(),
                 getLogsDir(),
                 getCrashReportsDir(),
-                getControlsDir()
+                getControlsDir(),
+                getBackupsDir()
         };
         for (File dir : dirs) {
             if (!dir.exists()) {
@@ -50,4 +51,5 @@ public class MinecraftFileManager {
     public File getLogsDir() { return new File(rootDir, "logs"); }
     public File getCrashReportsDir() { return new File(rootDir, "crash-reports"); }
     public File getControlsDir() { return new File(rootDir, "nexora_controls"); }
+    public File getBackupsDir() { return new File(rootDir, "backups"); }
 }

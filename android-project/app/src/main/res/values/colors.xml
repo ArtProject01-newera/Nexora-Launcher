@@ -13,4 +13,18 @@
     <color name="nexora_warning">#F59E0B</color>
     <color name="nexora_danger">#F43F5E</color>
     <color name="nexora_ok">#10B981</color>
+    <color name="nexora_divider">#1F233B</color>
+    <color name="nexora_accent_soft">#228B5CF6</color>
+    <color name="nexora_row_pressed">#181C33</color>
+    <color name="nexora_ok_soft">#2210B981</color>
+    <color name="nexora_warn_soft">#26F59E0B</color>
+    <color name="nexora_warn_border">#99F59E0B</color>
+    <color name="nexora_danger_soft">#22F43F5E</color>
+    <color name="nexora_bg_amoled">#03040A</color>
+    <color name="nexora_bg_card_navy">#111428</color>
+    <color name="nexora_bg_table">#0D1020</color>
+    <color name="nexora_border_purple">#383A63</color>
+    <color name="nexora_accent_neon">#9333EA</color>
+    <color name="nexora_accent_glow">#C084FC</color>
+    <color name="nexora_cyan_accent">#06B6D4</color>
 </resources>

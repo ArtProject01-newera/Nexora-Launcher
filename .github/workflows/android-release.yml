@@ -107,10 +107,11 @@ jobs:
           fi
           echo "Credential scan passed."
 
-      - name: Run JUnit unit tests (ARM64 & ARMv7 flavors)
+      - name: Run JUnit unit tests (ARM64, ARMv7 & Universal flavors)
         id: unit-tests
         run: |
-          "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+          python3 -c "import json; [json.load(open(p)) for p in ['app/src/main/assets/components/arm64-v8a.json','app/src/main/assets/components/armeabi-v7a.json']]; print('Per-ABI manifests valid.')"
+          "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest testUniversalDebugUnitTest --no-daemon
 
       - name: Check unit test report availability
         id: check-test-reports
@@ -406,6 +407,7 @@ jobs:
           done
 
           mkdir -p dist-checksums
+          ls -lh "$R64" "$R32"
           sha256sum "$R64" "$R32" | tee dist-checksums/SHA256SUMS-RELEASE.txt
           H64=$(sha256sum "$R64" | awk '{print $1}')
           H32=$(sha256sum "$R32" | awk '{print $1}')
