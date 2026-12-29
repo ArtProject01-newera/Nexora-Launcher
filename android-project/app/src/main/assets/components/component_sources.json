@@ -445,7 +445,7 @@
         {
           "fileName": "liblwjgl_nanovg.so",
           "downloadUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/armeabi-v7a/liblwjgl_nanovg.so",
-          "sha256": "f6b46fffb9f317d6ab523b1485ea79707b536ad8565b3d42f82285b5da728f3c",
+          "sha256": "f6b46fffb9f317d6ab523b1485ea79707b536ad0565b3d42f82285b5da728f3c",
           "sizeBytes": 350996
         },
         {

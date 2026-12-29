@@ -1314,9 +1314,10 @@ public class ComponentInstallerManager {
                 currentActiveComponentId = st.spec.id;
                 currentActiveComponentName = st.spec.name;
                 setActiveStage("downloading", 0, 0, 0);
-                st.detail = "Mengunduh " + req.destinationFile.getName()
+                String verb = st.repairNeeded ? "Mengunduh ulang " : "Mengunduh ";
+                st.detail = verb + req.destinationFile.getName()
                         + (total > 1 ? " (" + (index + 1) + "/" + total + ")" : "");
-                notifyUpdateForce(listener, allStates, "Mengunduh " + st.spec.name + "...");
+                notifyUpdateForce(listener, allStates, verb + st.spec.name + "...");
             }
 
             @Override
@@ -1442,6 +1443,9 @@ public class ComponentInstallerManager {
                         }
                         totalWritten += copyFile(req.destinationFile, outFile);
                         markExecutableIfNeeded(st.spec, outFile.getName(), outFile);
+                        if (outFile.getName().toLowerCase(Locale.US).endsWith(".so")) {
+                            verifyElfAbiOrFail(outFile, detectedAbi);
+                        }
                         entryCount++;
                     }
                     bundleDigest.update(req.expectedSha256.getBytes(StandardCharsets.UTF_8));

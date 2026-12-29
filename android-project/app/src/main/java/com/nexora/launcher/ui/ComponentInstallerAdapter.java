@@ -164,12 +164,17 @@ public class ComponentInstallerAdapter extends RecyclerView.Adapter<ComponentIns
         h.metaView.setText(versionText + " · " + detectedAbi + " · " + sizeText
                 + (!st.archiveFormat.isEmpty() ? " · " + st.archiveFormat : ""));
 
-        if (st.repairNeeded && st.status != ComponentInstallerManager.Status.INSTALLED
-                && st.repairReason != null && !st.repairReason.isEmpty()) {
+        boolean showRepairPrefix = st.repairNeeded
+                && (st.status == ComponentInstallerManager.Status.WAITING
+                || st.status == ComponentInstallerManager.Status.READY_TO_DOWNLOAD
+                || st.status == ComponentInstallerManager.Status.NOT_AVAILABLE)
+                && st.repairReason != null && !st.repairReason.isEmpty();
+        if (showRepairPrefix) {
             h.detailView.setText("Perbaikan: " + st.repairReason);
         } else {
             h.detailView.setText(st.detail);
         }
+        h.detailView.setTextColor(st.status == ComponentInstallerManager.Status.FAILED ? 0xFFFCA5A5 : 0xFF94A3B8);
 
         int rowPct = 0;
         int dotColor;
@@ -187,10 +192,11 @@ public class ComponentInstallerAdapter extends RecyclerView.Adapter<ComponentIns
                 h.btnRetry.setVisibility(View.GONE);
                 break;
             case DOWNLOADING:
-                label = "DOWNLOADING " + st.downloadPercent + "%";
+                label = (st.repairNeeded ? "REDOWNLOADING " : "DOWNLOADING ") + st.downloadPercent + "%";
                 rowPct = Math.max(0, Math.min(100, st.downloadPercent));
                 if (st.packageSizeBytes > 0 && st.downloadedBytes > 0) {
-                    h.detailView.setText("Mengunduh " + st.downloadPercent + "% ("
+                    String verb = st.repairNeeded ? "Mengunduh ulang " : "Mengunduh ";
+                    h.detailView.setText(verb + st.downloadPercent + "% ("
                             + ComponentDownloadManager.formatBytes(st.downloadedBytes)
                             + " / " + ComponentDownloadManager.formatBytes(st.packageSizeBytes)
                             + " · " + ComponentDownloadManager.formatSpeed(st.speedBytesPerSec) + ")");
@@ -226,6 +232,7 @@ public class ComponentInstallerAdapter extends RecyclerView.Adapter<ComponentIns
                 textColor = dotColor;
                 h.spinner.setVisibility(View.GONE);
                 h.dotView.setVisibility(View.VISIBLE);
+                h.btnRetry.setText("Retry");
                 h.btnRetry.setVisibility(View.VISIBLE);
                 h.btnRetry.setEnabled(!installing && st.isPackageAvailable());
                 final String retryId = st.spec.id;

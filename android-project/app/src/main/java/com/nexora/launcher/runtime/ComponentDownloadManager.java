@@ -220,18 +220,27 @@ public class ComponentDownloadManager {
         Object lock = existingLock != null ? existingLock : candidateLock;
 
         synchronized (lock) {
-            // 1. Skip download if final archive already exists and matches SHA-256
+            // 1. Skip download if final archive already exists and matches size + SHA-256
             if (request.destinationFile.exists() && request.destinationFile.isFile()) {
                 if (listener != null) {
                     listener.onVerifying(request.destinationFile.getName());
                 }
-                String existingSha = computeSha256(request.destinationFile);
-                if (request.expectedSha256.equalsIgnoreCase(existingSha)) {
-                    return DownloadOutcome.ALREADY_VERIFIED;
+                boolean sizeMatches = request.expectedSizeBytes <= 0L
+                        || request.destinationFile.length() == request.expectedSizeBytes;
+                if (sizeMatches) {
+                    String existingSha = computeSha256(request.destinationFile);
+                    if (request.expectedSha256.equalsIgnoreCase(existingSha)) {
+                        return DownloadOutcome.ALREADY_VERIFIED;
+                    }
                 }
-                // Corrupt cached archive — delete and re-download cleanly
+                // Corrupt cached archive — delete ONLY this artifact and any stale .part before re-downloading cleanly
                 //noinspection ResultOfMethodCallIgnored
                 request.destinationFile.delete();
+                File stalePart = getPartFile(request.destinationFile);
+                if (stalePart.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    stalePart.delete();
+                }
             }
 
             IOException lastError = null;
@@ -338,6 +347,11 @@ public class ComponentDownloadManager {
                     return executeSingleAttempt(req, cancelFlag, listener, false);
                 }
             } else if (code == 200) {
+                if (attemptingResume && partFile.exists()) {
+                    // Server ignored Range and restarted from byte 0 — wipe stale .part cleanly
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                }
                 append = false;
                 existingBytes = 0L;
             } else {
@@ -349,6 +363,20 @@ public class ComponentDownloadManager {
             }
 
             long contentLen = Math.max(0L, response.body().contentLength());
+            String contentEncoding = response.header("Content-Encoding");
+            boolean isIdentityEncoding = contentEncoding == null
+                    || contentEncoding.trim().isEmpty()
+                    || "identity".equalsIgnoreCase(contentEncoding.trim());
+            if (code == 200 && isIdentityEncoding && contentLen > 0L
+                    && req.expectedSizeBytes > 0L && contentLen > req.expectedSizeBytes) {
+                if (partFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                }
+                throw new SecurityException("Ukuran file melebihi batas manifest untuk " + target.getName()
+                        + " (diharapkan " + req.expectedSizeBytes + " byte, server mengirim "
+                        + contentLen + " byte).");
+            }
             long totalExpected = req.expectedSizeBytes > 0
                     ? req.expectedSizeBytes
                     : (contentLen > 0 ? existingBytes + contentLen : -1L);
@@ -413,6 +441,9 @@ public class ComponentDownloadManager {
             if (req.expectedSizeBytes > 0 && actualSize > req.expectedSizeBytes) {
                 //noinspection ResultOfMethodCallIgnored
                 partFile.delete();
+                if (append && allow416Retry) {
+                    return executeSingleAttempt(req, cancelFlag, listener, false);
+                }
                 throw new SecurityException("Ukuran file melebihi batas manifest untuk " + target.getName()
                         + " (" + actualSize + " > " + req.expectedSizeBytes + ").");
             }
@@ -425,10 +456,14 @@ public class ComponentDownloadManager {
             if (!req.expectedSha256.equalsIgnoreCase(actualSha)) {
                 //noinspection ResultOfMethodCallIgnored
                 partFile.delete();
+                // If resume appended onto a silently corrupted .part file, retry cleanly once from byte 0
+                if (append && allow416Retry) {
+                    return executeSingleAttempt(req, cancelFlag, listener, false);
+                }
                 throw new SecurityException(
-                        "Verifikasi SHA-256 gagal untuk " + target.getName()
-                                + " (diharapkan " + req.expectedSha256.substring(0, 12) + "..., diterima "
-                                + actualSha.substring(0, 12) + "...)"
+                        "SHA-256 verification failed for " + target.getName()
+                                + " (diharapkan " + shaPrefix(req.expectedSha256) + "..., diterima "
+                                + shaPrefix(actualSha) + "...)"
                 );
             }
 
@@ -558,6 +593,11 @@ public class ComponentDownloadManager {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 tidak tersedia pada perangkat ini.", e);
         }
+    }
+
+    private static String shaPrefix(String sha256) {
+        if (sha256 == null) return "null";
+        return sha256.length() > 12 ? sha256.substring(0, 12) : sha256;
     }
 
     public static String formatBytes(long bytes) {

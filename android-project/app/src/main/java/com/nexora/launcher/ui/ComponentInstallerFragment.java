@@ -706,10 +706,10 @@ public class ComponentInstallerFragment extends Fragment {
     }
 
     private static String formatStageLabel(String stage) {
-        if ("download".equals(stage)) return "Mengunduh";
-        if ("verify".equals(stage)) return "Verifikasi SHA-256";
-        if ("extract".equals(stage)) return "Mengekstrak";
-        if ("install".equals(stage)) return "Memasang";
+        if ("downloading".equals(stage) || "download".equals(stage)) return "Mengunduh";
+        if ("verifying".equals(stage) || "verify".equals(stage)) return "Verifikasi SHA-256";
+        if ("extracting".equals(stage) || "extract".equals(stage)) return "Mengekstrak";
+        if ("installing".equals(stage) || "install".equals(stage)) return "Memasang";
         if ("preparing".equals(stage)) return "Menyiapkan";
         return "Memproses";
     }

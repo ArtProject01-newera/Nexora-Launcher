@@ -596,6 +596,186 @@ public class ComponentDownloaderTest {
             } catch (SecurityException expected) {
                 // expected
             }
+
+            File notElf = new File(tmpDir, "libcorrupt.so");
+            try (FileOutputStream fos = new FileOutputStream(notElf)) {
+                fos.write("NOT-AN-ELF-FILE-DATA".getBytes(StandardCharsets.UTF_8));
+            }
+            try {
+                ComponentInstallerManager.verifyElfAbiOrFail(notElf, "armeabi-v7a");
+                fail("Non-ELF binary must be rejected");
+            } catch (SecurityException expected) {
+                // expected
+            }
+        } finally {
+            File[] files = tmpDir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            tmpDir.delete();
+        }
+    }
+
+    @Test
+    public void verifiesArmv7LiblwjglNanovgManifestChecksumAndAbi() throws Exception {
+        final String expectedNanovgSha = "f6b46fffb9f317d6ab523b1485ea79707b536ad0565b3d42f82285b5da728f3c";
+        final long expectedNanovgSize = 350996L;
+        final String expectedNanovgUrl = "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/armeabi-v7a/liblwjgl_nanovg.so";
+
+        String[] manifestFiles = new String[]{"armeabi-v7a.json", "component_sources.json"};
+        for (String name : manifestFiles) {
+            File[] candidates = new File[]{
+                    new File("src/main/assets/components/" + name),
+                    new File("app/src/main/assets/components/" + name)
+            };
+            File chosen = null;
+            for (File c : candidates) {
+                if (c.exists() && c.isFile()) {
+                    chosen = c;
+                    break;
+                }
+            }
+            assertNotNull(name + " must exist", chosen);
+            String json;
+            try (FileInputStream fis = new FileInputStream(chosen);
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                json = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+            ComponentDownloadManifest manifest = ComponentDownloadManifest.parse(json);
+            Map<String, ComponentDownloadManifest.ManifestComponent> armv7 =
+                    manifest.resolveForAbi("armeabi-v7a", 21);
+            ComponentDownloadManifest.ManifestComponent nativeLibs = armv7.get("native_libs");
+            assertNotNull("native_libs must exist for armeabi-v7a in " + name, nativeLibs);
+            ComponentDownloadManifest.ArtifactEntry nanovg = null;
+            for (ComponentDownloadManifest.ArtifactEntry art : nativeLibs.getVerifiedArtifacts()) {
+                if ("liblwjgl_nanovg.so".equals(art.fileName)) {
+                    nanovg = art;
+                    break;
+                }
+            }
+            assertNotNull("liblwjgl_nanovg.so must be listed in " + name, nanovg);
+            assertEquals("ARMv7 liblwjgl_nanovg.so URL mismatch in " + name, expectedNanovgUrl, nanovg.downloadUrl);
+            assertEquals("ARMv7 liblwjgl_nanovg.so SHA-256 mismatch in " + name, expectedNanovgSha, nanovg.sha256);
+            assertEquals("ARMv7 liblwjgl_nanovg.so size mismatch in " + name, expectedNanovgSize, nanovg.sizeBytes);
+        }
+    }
+
+    @Test
+    public void recoversFromCorruptPartialResumeAndCleansOnlyCorruptCache() throws Exception {
+        byte[] validNanovg = "ELF32-VALID-NANOVG-PAYLOAD-0123456789ABCDEF".getBytes(StandardCharsets.UTF_8);
+        String validNanovgSha = sha256Hex(validNanovg);
+        byte[] validStb = "ELF32-VALID-STB-PAYLOAD-ZYXWVUTSRQ".getBytes(StandardCharsets.UTF_8);
+        String validStbSha = sha256Hex(validStb);
+
+        File tmpDir = new File(System.getProperty("java.io.tmpdir"), "nexora_cache_test_" + System.nanoTime());
+        assertTrue(tmpDir.mkdirs());
+        try {
+            String nanovgUrl = "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/armeabi-v7a/liblwjgl_nanovg.so";
+            String stbUrl = "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/gladiolus/app_pojavlauncher/src/main/jniLibs/armeabi-v7a/liblwjgl_stb.so";
+            File nanovgTarget = new File(tmpDir, "liblwjgl_nanovg.so");
+            File stbTarget = new File(tmpDir, "liblwjgl_stb.so");
+            File nanovgPart = new File(tmpDir, "liblwjgl_nanovg.so.part");
+
+            // 1. Corrupt partial .part resumed via HTTP 206 -> SHA mismatch -> wipes .part -> auto clean HTTP 200 retry succeeds
+            byte[] corruptHead = "XXXXXXXXXXXX".getBytes(StandardCharsets.UTF_8); // 12 bytes
+            try (FileOutputStream fos = new FileOutputStream(nanovgPart)) {
+                fos.write(corruptHead);
+            }
+            AtomicInteger resumeCalls = new AtomicInteger(0);
+            OkHttpClient clientCorruptResume = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        int n = resumeCalls.incrementAndGet();
+                        if (n == 1 && chain.request().header("Range") != null) {
+                            byte[] tail = Arrays.copyOfRange(validNanovg, 12, validNanovg.length);
+                            return new Response.Builder()
+                                    .request(chain.request())
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(206)
+                                    .message("Partial Content")
+                                    .header("Content-Range", "bytes 12-" + (validNanovg.length - 1) + "/" + validNanovg.length)
+                                    .header("Content-Length", String.valueOf(tail.length))
+                                    .body(ResponseBody.create(tail, MediaType.get("application/octet-stream")))
+                                    .build();
+                        }
+                        return new Response.Builder()
+                                .request(chain.request())
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(ResponseBody.create(validNanovg, MediaType.get("application/octet-stream")))
+                                .build();
+                    })
+                    .build();
+            ComponentDownloadManager dm = new ComponentDownloadManager(tmpDir, clientCorruptResume, 1);
+            ComponentDownloadManager.DownloadRequest nanovgReq = new ComponentDownloadManager.DownloadRequest(
+                    "native_libs", "Native Libraries", nanovgUrl, nanovgTarget, validNanovgSha, validNanovg.length
+            );
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED,
+                    dm.downloadVerified(nanovgReq, new AtomicBoolean(false), null));
+            assertEquals(2, resumeCalls.get());
+            assertTrue(nanovgTarget.exists());
+            assertFalse(nanovgPart.exists());
+            assertEquals(validNanovgSha, ComponentDownloadManager.computeSha256(nanovgTarget));
+
+            // 2. Selective cache repair: corrupt nanovg + stale .part wiped, valid sibling stb untouched
+            try (FileOutputStream fos = new FileOutputStream(stbTarget)) {
+                fos.write(validStb);
+            }
+            try (FileOutputStream fos = new FileOutputStream(nanovgTarget)) {
+                fos.write("CORRUPT-CACHED-NANOVG".getBytes(StandardCharsets.UTF_8));
+            }
+            try (FileOutputStream fos = new FileOutputStream(nanovgPart)) {
+                fos.write("STALE-PART".getBytes(StandardCharsets.UTF_8));
+            }
+            AtomicInteger stbCalls = new AtomicInteger(0);
+            OkHttpClient clientSelective = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        if (chain.request().url().toString().contains("stb")) {
+                            stbCalls.incrementAndGet();
+                            throw new AssertionError("Valid sibling liblwjgl_stb.so must not be re-downloaded");
+                        }
+                        return new Response.Builder()
+                                .request(chain.request())
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(ResponseBody.create(validNanovg, MediaType.get("application/octet-stream")))
+                                .build();
+                    })
+                    .build();
+            ComponentDownloadManager dmSelective = new ComponentDownloadManager(tmpDir, clientSelective, 1);
+            ComponentDownloadManager.DownloadRequest stbReq = new ComponentDownloadManager.DownloadRequest(
+                    "native_libs", "Native Libraries", stbUrl, stbTarget, validStbSha, validStb.length
+            );
+            assertEquals(ComponentDownloadManager.DownloadOutcome.ALREADY_VERIFIED,
+                    dmSelective.downloadVerified(stbReq, new AtomicBoolean(false), null));
+            assertEquals(0, stbCalls.get());
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED,
+                    dmSelective.downloadVerified(nanovgReq, new AtomicBoolean(false), null));
+            assertFalse(nanovgPart.exists());
+            assertEquals(validNanovgSha, ComponentDownloadManager.computeSha256(nanovgTarget));
+            assertEquals(validStbSha, ComponentDownloadManager.computeSha256(stbTarget));
+
+            // 3. Atomic failure: bad checksum reports filename, deletes .part, never touches final target
+            assertTrue(nanovgTarget.delete());
+            String wrongSha = "0000000000000000000000000000000000000000000000000000000000000000";
+            ComponentDownloadManager.DownloadRequest badReq = new ComponentDownloadManager.DownloadRequest(
+                    "native_libs", "Native Libraries", nanovgUrl, nanovgTarget, wrongSha, validNanovg.length
+            );
+            try {
+                dmSelective.downloadVerified(badReq, new AtomicBoolean(false), null);
+                fail("Expected SecurityException for mismatched SHA-256");
+            } catch (SecurityException expected) {
+                assertTrue(expected.getMessage().contains("liblwjgl_nanovg.so"));
+                assertFalse(nanovgTarget.exists());
+                assertFalse(nanovgPart.exists());
+                assertFalse(new File(tmpDir, "liblwjgl_nanovg.so.mvtmp").exists());
+            }
         } finally {
             File[] files = tmpDir.listFiles();
             if (files != null) {
