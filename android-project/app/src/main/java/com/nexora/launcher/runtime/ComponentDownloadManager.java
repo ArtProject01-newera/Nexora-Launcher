@@ -9,8 +9,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.io.SyncFailedException;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -96,6 +98,7 @@ public class ComponentDownloadManager {
     private final OkHttpClient client;
     private final File downloadsRoot;
     private final int maxRetries;
+    private final ConcurrentHashMap<String, Object> targetLocks = new ConcurrentHashMap<>();
 
     public ComponentDownloadManager(Context context) {
         this(new File(context.getApplicationContext().getFilesDir(), "component_downloads"),
@@ -206,39 +209,51 @@ public class ComponentDownloadManager {
             throw new SecurityException("Valid 64-character SHA-256 checksum is required for " + request.destinationFile.getName());
         }
 
-        // 1. Skip download if final archive already exists and matches SHA-256
-        if (request.destinationFile.exists() && request.destinationFile.isFile()) {
-            if (listener != null) {
-                listener.onVerifying(request.destinationFile.getName());
-            }
-            String existingSha = computeSha256(request.destinationFile);
-            if (request.expectedSha256.equalsIgnoreCase(existingSha)) {
-                return DownloadOutcome.ALREADY_VERIFIED;
-            }
-            // Corrupt cached archive — delete and re-download cleanly
-            //noinspection ResultOfMethodCallIgnored
-            request.destinationFile.delete();
+        String lockKey;
+        try {
+            lockKey = request.destinationFile.getCanonicalPath();
+        } catch (IOException ignored) {
+            lockKey = request.destinationFile.getAbsolutePath();
         }
+        Object candidateLock = new Object();
+        Object existingLock = targetLocks.putIfAbsent(lockKey, candidateLock);
+        Object lock = existingLock != null ? existingLock : candidateLock;
 
-        IOException lastError = null;
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            if (cancelFlag != null && cancelFlag.get()) {
-                throw new DownloadCancelledException("Download dibatalkan.");
+        synchronized (lock) {
+            // 1. Skip download if final archive already exists and matches SHA-256
+            if (request.destinationFile.exists() && request.destinationFile.isFile()) {
+                if (listener != null) {
+                    listener.onVerifying(request.destinationFile.getName());
+                }
+                String existingSha = computeSha256(request.destinationFile);
+                if (request.expectedSha256.equalsIgnoreCase(existingSha)) {
+                    return DownloadOutcome.ALREADY_VERIFIED;
+                }
+                // Corrupt cached archive — delete and re-download cleanly
+                //noinspection ResultOfMethodCallIgnored
+                request.destinationFile.delete();
             }
-            try {
-                return executeSingleAttempt(request, cancelFlag, listener, true);
-            } catch (DownloadCancelledException | SecurityException e) {
-                // Never retry user cancellations or integrity/security failures
-                throw e;
-            } catch (IOException e) {
-                lastError = e;
-                if (attempt < maxRetries) {
-                    long backoffMs = (1L << (attempt - 1)) * 1000L; // 1s, 2s, 4s
-                    sleepQuietly(backoffMs, cancelFlag);
+
+            IOException lastError = null;
+            for (int attempt = 1; attempt <= maxRetries; attempt++) {
+                if (cancelFlag != null && cancelFlag.get()) {
+                    throw new DownloadCancelledException("Download dibatalkan.");
+                }
+                try {
+                    return executeSingleAttempt(request, cancelFlag, listener, true);
+                } catch (DownloadCancelledException | SecurityException e) {
+                    // Never retry user cancellations or integrity/security failures
+                    throw e;
+                } catch (IOException e) {
+                    lastError = e;
+                    if (attempt < maxRetries) {
+                        long backoffMs = (1L << (attempt - 1)) * 1000L; // 1s, 2s, 4s
+                        sleepQuietly(backoffMs, cancelFlag);
+                    }
                 }
             }
+            throw lastError != null ? lastError : new IOException("Download gagal setelah " + maxRetries + " percobaan.");
         }
-        throw lastError != null ? lastError : new IOException("Download gagal setelah " + maxRetries + " percobaan.");
     }
 
     private DownloadOutcome executeSingleAttempt(
@@ -256,6 +271,19 @@ public class ComponentDownloadManager {
         File partFile = getPartFile(target);
         long existingBytes = (partFile.exists() && partFile.isFile()) ? partFile.length() : 0L;
         if (req.expectedSizeBytes > 0 && existingBytes > req.expectedSizeBytes) {
+            //noinspection ResultOfMethodCallIgnored
+            partFile.delete();
+            existingBytes = 0L;
+        } else if (req.expectedSizeBytes > 0 && existingBytes == req.expectedSizeBytes) {
+            if (listener != null) {
+                listener.onVerifying(target.getName());
+            }
+            String existingPartSha = computeSha256(partFile);
+            if (req.expectedSha256.equalsIgnoreCase(existingPartSha)) {
+                atomicMove(partFile, target);
+                return DownloadOutcome.RESUMED_AND_COMPLETED;
+            }
+            // Complete-sized .part is corrupt — delete and start cleanly from byte 0
             //noinspection ResultOfMethodCallIgnored
             partFile.delete();
             existingBytes = 0L;
@@ -298,10 +326,10 @@ public class ComponentDownloadManager {
             }
 
             if (code == 206 && attemptingResume) {
-                if (isContentRangeMatching(response.header("Content-Range"), existingBytes)) {
+                if (isContentRangeMatching(response.header("Content-Range"), existingBytes, req.expectedSizeBytes)) {
                     append = true;
                 } else {
-                    // Server returned unexpected Content-Range offset; restart cleanly to prevent corrupting .part
+                    // Server returned missing or mismatched Content-Range offset; restart cleanly to prevent corrupting .part
                     //noinspection ResultOfMethodCallIgnored
                     partFile.delete();
                     if (!allow416Retry) {
@@ -368,6 +396,25 @@ public class ComponentDownloadManager {
                     }
                 }
                 out.flush();
+                try {
+                    out.getFD().sync();
+                } catch (SyncFailedException ignored) {
+                    // Some virtual/networked filesystems do not support fsync
+                }
+            }
+
+            // Detect truncated or oversized transfers before promoting to final file
+            long actualSize = partFile.length();
+            if (req.expectedSizeBytes > 0 && actualSize < req.expectedSizeBytes) {
+                // Keep .part so the next retry attempt can resume seamlessly via Range
+                throw new IOException("Download terputus sebelum selesai untuk " + target.getName()
+                        + " (" + actualSize + "/" + req.expectedSizeBytes + " byte).");
+            }
+            if (req.expectedSizeBytes > 0 && actualSize > req.expectedSizeBytes) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+                throw new SecurityException("Ukuran file melebihi batas manifest untuk " + target.getName()
+                        + " (" + actualSize + " > " + req.expectedSizeBytes + ").");
             }
 
             // Mandatory SHA-256 integrity verification before atomic rename
@@ -391,11 +438,18 @@ public class ComponentDownloadManager {
     }
 
     private void atomicMove(File source, File target) throws IOException {
+        // Attempt atomic rename directly first (avoids deleting existing target prematurely on POSIX filesystems)
+        if (source.renameTo(target)) {
+            return;
+        }
         if (target.exists() && !target.delete()) {
             throw new IOException("Tidak dapat mengganti file lama: " + target.getName());
         }
-        if (!source.renameTo(target)) {
-            File tmpCopy = new File(target.getParentFile(), target.getName() + ".mvtmp");
+        if (source.renameTo(target)) {
+            return;
+        }
+        File tmpCopy = new File(target.getParentFile(), target.getName() + ".mvtmp");
+        try {
             try (FileInputStream in = new FileInputStream(source);
                  FileOutputStream out = new FileOutputStream(tmpCopy)) {
                 byte[] buf = new byte[16384];
@@ -404,14 +458,24 @@ public class ComponentDownloadManager {
                     out.write(buf, 0, n);
                 }
                 out.flush();
+                try {
+                    out.getFD().sync();
+                } catch (SyncFailedException ignored) {
+                    // Virtual FS fallback
+                }
+            }
+            if (tmpCopy.length() != source.length()) {
+                throw new IOException("Salinan file tidak lengkap untuk " + target.getName());
             }
             if (!tmpCopy.renameTo(target)) {
-                //noinspection ResultOfMethodCallIgnored
-                tmpCopy.delete();
                 throw new IOException("Gagal memindahkan arsip terverifikasi ke " + target.getName());
             }
             //noinspection ResultOfMethodCallIgnored
             source.delete();
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmpCopy.delete();
+            throw e;
         }
     }
 
@@ -430,8 +494,8 @@ public class ComponentDownloadManager {
         }
     }
 
-    private static boolean isContentRangeMatching(String contentRange, long expectedStart) {
-        if (contentRange == null || contentRange.isEmpty()) {
+    private static boolean isContentRangeMatching(String contentRange, long expectedStart, long expectedTotal) {
+        if (contentRange == null || contentRange.trim().isEmpty()) {
             return expectedStart == 0L;
         }
         String trimmed = contentRange.trim();
@@ -439,11 +503,25 @@ public class ComponentDownloadManager {
             return false;
         }
         String spec = trimmed.substring(6).trim();
-        int dash = spec.indexOf('-');
+        int slash = spec.indexOf('/');
+        String rangePart = slash >= 0 ? spec.substring(0, slash).trim() : spec;
+        String totalPart = slash >= 0 ? spec.substring(slash + 1).trim() : "*";
+
+        int dash = rangePart.indexOf('-');
         if (dash <= 0) return false;
         try {
-            long start = Long.parseLong(spec.substring(0, dash).trim());
-            return start == expectedStart;
+            long start = Long.parseLong(rangePart.substring(0, dash).trim());
+            long end = Long.parseLong(rangePart.substring(dash + 1).trim());
+            if (start != expectedStart || end < start) {
+                return false;
+            }
+            if (expectedTotal > 0L && !"*".equals(totalPart)) {
+                long total = Long.parseLong(totalPart);
+                if (total != expectedTotal) {
+                    return false;
+                }
+            }
+            return true;
         } catch (NumberFormatException ignored) {
             return false;
         }

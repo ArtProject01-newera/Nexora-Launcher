@@ -242,6 +242,8 @@ public class ComponentDownloaderTest {
                                 .protocol(Protocol.HTTP_1_1)
                                 .code(206)
                                 .message("Partial Content")
+                                .header("Content-Range", "bytes " + split + "-" + (payload.length - 1) + "/" + payload.length)
+                                .header("Content-Length", String.valueOf(secondHalf.length))
                                 .body(ResponseBody.create(secondHalf, MediaType.get("application/octet-stream")))
                                 .build();
                     })
@@ -266,6 +268,255 @@ public class ComponentDownloaderTest {
             } catch (SecurityException expected) {
                 assertFalse(target.exists());
                 assertFalse(dm.getPartFile(target).exists());
+            }
+        } finally {
+            File[] files = tmpDir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            tmpDir.delete();
+        }
+    }
+
+    @Test
+    public void rejectsMismatchedOrMissingContentRangeAndRecoversWithFullRestart() throws Exception {
+        byte[] payload = "NEXORA-RANGE-RECOVERY-OFFLINE-TEST-PAYLOAD-987654321".getBytes(StandardCharsets.UTF_8);
+        String validSha = sha256Hex(payload);
+        String url = "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/range.bin";
+        File tmpDir = new File(System.getProperty("java.io.tmpdir"), "nexora_range_test_" + System.nanoTime());
+        assertTrue(tmpDir.mkdirs());
+        try {
+            File target = new File(tmpDir, "range.bin");
+            ComponentDownloadManager.DownloadRequest req = new ComponentDownloadManager.DownloadRequest(
+                    "jna", "JNA", url, target, validSha, payload.length
+            );
+
+            // Case A: Server returns HTTP 206 with mismatched Content-Range offset -> wipe .part, restart via 200 OK
+            byte[] partial = Arrays.copyOfRange(payload, 0, 12);
+            try (FileOutputStream fos = new FileOutputStream(new File(tmpDir, "range.bin.part"))) {
+                fos.write(partial);
+            }
+            AtomicInteger badOffsetCalls = new AtomicInteger(0);
+            OkHttpClient clientMismatch = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        int n = badOffsetCalls.incrementAndGet();
+                        if (n == 1 && chain.request().header("Range") != null) {
+                            return new Response.Builder()
+                                    .request(chain.request())
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(206)
+                                    .message("Partial Content")
+                                    .header("Content-Range", "bytes 0-" + (payload.length - 1) + "/" + payload.length)
+                                    .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                                    .build();
+                        }
+                        return new Response.Builder()
+                                .request(chain.request())
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                                .build();
+                    })
+                    .build();
+            ComponentDownloadManager dmMismatch = new ComponentDownloadManager(tmpDir, clientMismatch, 2);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED, dmMismatch.downloadVerified(req, new AtomicBoolean(false), null));
+            assertEquals(2, badOffsetCalls.get());
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+            assertFalse(dmMismatch.getPartFile(target).exists());
+
+            // Case B: Server returns HTTP 206 without Content-Range header -> wipe .part, restart via 200 OK
+            assertTrue(target.delete());
+            try (FileOutputStream fos = new FileOutputStream(new File(tmpDir, "range.bin.part"))) {
+                fos.write(partial);
+            }
+            AtomicInteger missingHeaderCalls = new AtomicInteger(0);
+            OkHttpClient clientMissingHeader = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        int n = missingHeaderCalls.incrementAndGet();
+                        if (n == 1 && chain.request().header("Range") != null) {
+                            byte[] tail = Arrays.copyOfRange(payload, 12, payload.length);
+                            return new Response.Builder()
+                                    .request(chain.request())
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(206)
+                                    .message("Partial Content")
+                                    .body(ResponseBody.create(tail, MediaType.get("application/octet-stream")))
+                                    .build();
+                        }
+                        return new Response.Builder()
+                                .request(chain.request())
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                                .build();
+                    })
+                    .build();
+            ComponentDownloadManager dmMissing = new ComponentDownloadManager(tmpDir, clientMissingHeader, 2);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED, dmMissing.downloadVerified(req, new AtomicBoolean(false), null));
+            assertEquals(2, missingHeaderCalls.get());
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+
+            // Case C: Server ignores Range header and returns full 200 OK -> overwrite .part cleanly (never append)
+            assertTrue(target.delete());
+            try (FileOutputStream fos = new FileOutputStream(new File(tmpDir, "range.bin.part"))) {
+                fos.write(partial);
+            }
+            OkHttpClient clientIgnoreRange = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> new Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                            .build())
+                    .build();
+            ComponentDownloadManager dmIgnore = new ComponentDownloadManager(tmpDir, clientIgnoreRange, 2);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED, dmIgnore.downloadVerified(req, new AtomicBoolean(false), null));
+            assertEquals(payload.length, target.length());
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+        } finally {
+            File[] files = tmpDir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            tmpDir.delete();
+        }
+    }
+
+    @Test
+    public void handlesHttp416CorruptTargetTruncatedStreamAndCancelSafely() throws Exception {
+        byte[] payload = "NEXORA-416-CORRUPT-TRUNCATED-CANCEL-TEST-0123456789".getBytes(StandardCharsets.UTF_8);
+        String validSha = sha256Hex(payload);
+        String url = "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/edge.bin";
+        File tmpDir = new File(System.getProperty("java.io.tmpdir"), "nexora_edge_test_" + System.nanoTime());
+        assertTrue(tmpDir.mkdirs());
+        try {
+            File target = new File(tmpDir, "edge.bin");
+            File part = new File(tmpDir, "edge.bin.part");
+            ComponentDownloadManager.DownloadRequest req = new ComponentDownloadManager.DownloadRequest(
+                    "jna", "JNA", url, target, validSha, payload.length
+            );
+
+            // 1. Pre-existing complete valid .part promotes locally without hitting network
+            try (FileOutputStream fos = new FileOutputStream(part)) {
+                fos.write(payload);
+            }
+            AtomicInteger zeroCalls = new AtomicInteger(0);
+            OkHttpClient clientZero = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        zeroCalls.incrementAndGet();
+                        throw new AssertionError("Network must not be called for complete valid .part");
+                    })
+                    .build();
+            ComponentDownloadManager dmZero = new ComponentDownloadManager(tmpDir, clientZero, 1);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.RESUMED_AND_COMPLETED, dmZero.downloadVerified(req, new AtomicBoolean(false), null));
+            assertEquals(0, zeroCalls.get());
+            assertTrue(target.exists());
+            assertFalse(part.exists());
+
+            // 2. HTTP 416 with unknown expected size and valid .part promotes cleanly
+            assertTrue(target.delete());
+            try (FileOutputStream fos = new FileOutputStream(part)) {
+                fos.write(payload);
+            }
+            OkHttpClient client416Valid = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> new Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(416)
+                            .message("Range Not Satisfiable")
+                            .body(ResponseBody.create(new byte[0], MediaType.get("application/octet-stream")))
+                            .build())
+                    .build();
+            ComponentDownloadManager.DownloadRequest unknownSizeReq = new ComponentDownloadManager.DownloadRequest(
+                    "jna", "JNA", url, target, validSha, -1L
+            );
+            ComponentDownloadManager dm416 = new ComponentDownloadManager(tmpDir, client416Valid, 1);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.RESUMED_AND_COMPLETED, dm416.downloadVerified(unknownSizeReq, new AtomicBoolean(false), null));
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+
+            // 3. HTTP 416 with corrupt .part deletes it and restarts cleanly via 200 OK
+            assertTrue(target.delete());
+            try (FileOutputStream fos = new FileOutputStream(part)) {
+                fos.write("CORRUPT-DATA-BYTES".getBytes(StandardCharsets.UTF_8));
+            }
+            AtomicInteger retry416Calls = new AtomicInteger(0);
+            OkHttpClient client416Corrupt = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> {
+                        int n = retry416Calls.incrementAndGet();
+                        if (n == 1) {
+                            return new Response.Builder()
+                                    .request(chain.request())
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(416)
+                                    .message("Range Not Satisfiable")
+                                    .body(ResponseBody.create(new byte[0], MediaType.get("application/octet-stream")))
+                                    .build();
+                        }
+                        return new Response.Builder()
+                                .request(chain.request())
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                                .build();
+                    })
+                    .build();
+            ComponentDownloadManager dm416Corrupt = new ComponentDownloadManager(tmpDir, client416Corrupt, 1);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED, dm416Corrupt.downloadVerified(unknownSizeReq, new AtomicBoolean(false), null));
+            assertEquals(2, retry416Calls.get());
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+
+            // 4. Truncated stream throws IOException, preserves .part, and never creates final file
+            assertTrue(target.delete());
+            byte[] truncated = Arrays.copyOfRange(payload, 0, 10);
+            OkHttpClient clientTruncated = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> new Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(ResponseBody.create(truncated, MediaType.get("application/octet-stream")))
+                            .build())
+                    .build();
+            ComponentDownloadManager dmTruncated = new ComponentDownloadManager(tmpDir, clientTruncated, 1);
+            try {
+                dmTruncated.downloadVerified(req, new AtomicBoolean(false), null);
+                fail("Expected IOException on truncated download");
+            } catch (IOException expected) {
+                assertFalse(target.exists());
+                assertTrue(part.exists());
+                assertEquals(10L, part.length());
+            }
+
+            // 5. Corrupt existing final file is deleted and re-downloaded cleanly
+            part.delete();
+            try (FileOutputStream fos = new FileOutputStream(target)) {
+                fos.write("BAD-FINAL".getBytes(StandardCharsets.UTF_8));
+            }
+            OkHttpClient clientOk = new OkHttpClient.Builder()
+                    .addInterceptor(chain -> new Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(ResponseBody.create(payload, MediaType.get("application/octet-stream")))
+                            .build())
+                    .build();
+            ComponentDownloadManager dmRepair = new ComponentDownloadManager(tmpDir, clientOk, 1);
+            assertEquals(ComponentDownloadManager.DownloadOutcome.DOWNLOADED, dmRepair.downloadVerified(req, new AtomicBoolean(false), null));
+            assertEquals(validSha, ComponentDownloadManager.computeSha256(target));
+
+            // 6. Cooperative cancellation stops cleanly without creating final file
+            assertTrue(target.delete());
+            AtomicBoolean cancelled = new AtomicBoolean(true);
+            try {
+                dmRepair.downloadVerified(req, cancelled, null);
+                fail("Expected DownloadCancelledException");
+            } catch (ComponentDownloadManager.DownloadCancelledException expected) {
+                assertFalse(target.exists());
             }
         } finally {
             File[] files = tmpDir.listFiles();
