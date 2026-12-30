@@ -15,6 +15,8 @@ on:
       - 'android-project/*.gradle.kts'
       - 'android-project/app/build.gradle.kts'
       - 'android-project/gradle/libs.versions.toml'
+      - 'android-project/gradle/wrapper/**'
+      - 'android-project/gradle.properties'
       - '.github/workflows/android-compose-check.yml'
 
 permissions:
@@ -23,7 +25,7 @@ permissions:
 env:
   ANDROID_COMPILE_SDK: '35'
   ANDROID_BUILD_TOOLS: '35.0.0'
-  GRADLE_VERSION: '8.7'
+  GRADLE_VERSION: '8.9'
   JAVA_VERSION: '17'
 
 jobs:
@@ -49,7 +51,7 @@ jobs:
           accept-android-sdk-licenses: true
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Setup Gradle 8.7
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
@@ -80,6 +82,8 @@ jobs:
             GRADLE_CMD="./gradlew"
           fi
           echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+          java -version
+          "$GRADLE_CMD" --version
           "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
 
       - name: Build ARM64 & ARMv7 Debug APKs (Kotlin + Compose)

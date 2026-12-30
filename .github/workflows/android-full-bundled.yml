@@ -26,7 +26,7 @@ env:
   ANDROID_BUILD_TOOLS: '34.0.0'
   ANDROID_NDK_VERSION: '26.1.10909125'
   ANDROID_CMAKE_VERSION: '3.22.1'
-  GRADLE_VERSION: '8.7'
+  GRADLE_VERSION: '8.9'
   JAVA_VERSION: '17'
 
 jobs:
@@ -61,7 +61,7 @@ jobs:
             cmdline-tools;latest
             ${{ (github.event.inputs.enable_ndk || 'true') == 'true' && 'ndk;26.1.10909125 cmake;3.22.1' || '' }}
 
-      - name: Setup Gradle 8.7
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
