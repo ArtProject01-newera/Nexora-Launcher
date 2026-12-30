@@ -37,7 +37,7 @@
             android:name=".SplashActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
             android:exported="true"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
             android:theme="@style/Theme.NexoraLauncher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

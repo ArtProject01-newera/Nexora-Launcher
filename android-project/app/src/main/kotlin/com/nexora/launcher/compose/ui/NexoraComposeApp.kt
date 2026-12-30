@@ -92,17 +92,49 @@ fun NexoraComposeApp(viewModel: NexoraLauncherViewModel) {
         Box(modifier = Modifier.fillMaxSize()) {
             AuroraBackdrop()
 
-            if (!state.loading && state.accounts.isEmpty()) {
-                WelcomeAccountScreen(
-                    onCreateOffline = viewModel::createOfflineAccount,
-                    onStartMicrosoftAuth = viewModel::openMicrosoftAuthPrompt,
-                )
+            if (state.loading && state.accounts.isEmpty() && state.setupComponents.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(color = NexoraColors.Secondary)
+                }
+            } else if (!state.loading && state.accounts.isEmpty()) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHost) },
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        WelcomeAccountScreen(
+                            onCreateOffline = viewModel::createOfflineAccount,
+                            onStartMicrosoftAuth = viewModel::openMicrosoftAuthPrompt,
+                        )
+                    }
+                }
             } else if (!state.setupCompleted) {
-                FirstTimeSetupScreen(
-                    state = state,
-                    onRetryChecks = viewModel::refreshDiagnostics,
-                    onCompleteSetup = viewModel::completeFirstTimeSetup,
-                )
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHost) },
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        FirstTimeSetupScreen(
+                            state = state,
+                            onRetryChecks = viewModel::refreshDiagnostics,
+                            onStartInstallAll = { viewModel.startComponentInstall(null) },
+                            onInstallComponent = { id: String -> viewModel.startComponentInstall(id) },
+                            onCancelInstall = viewModel::cancelComponentInstall,
+                            onCompleteSetup = viewModel::completeFirstTimeSetup,
+                        )
+                    }
+                }
             } else BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 600.dp
 

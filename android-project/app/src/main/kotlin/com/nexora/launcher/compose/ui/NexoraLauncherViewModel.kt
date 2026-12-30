@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexora.launcher.compose.engine.NexoraEngineCoordinator
 import com.nexora.launcher.compose.model.NexoraUiState
+import com.nexora.launcher.compose.model.SetupComponentItem
 import com.nexora.launcher.compose.theme.GlassBackdropTheme
 import com.nexora.launcher.compose.theme.GlassConfig
 import com.nexora.launcher.compose.theme.HomeLayoutStyle
@@ -16,11 +17,16 @@ import com.nexora.launcher.compose.theme.NexoraLayoutConfig
 import com.nexora.launcher.controls.ControlEditorActivity
 import com.nexora.launcher.controls.GameplayActivity
 import com.nexora.launcher.launch.LaunchConfig
+import com.nexora.launcher.runtime.ComponentInstallCoordinator
+import com.nexora.launcher.runtime.ComponentInstallerManager
+import com.nexora.launcher.runtime.SetupStateStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * State holder for the Jetpack Compose NEXORA Launcher shell.
@@ -29,6 +35,8 @@ import kotlinx.coroutines.launch
 class NexoraLauncherViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coordinator = NexoraEngineCoordinator(application)
+    private val setupStateStore = SetupStateStore(application)
+    private val installCoordinator = ComponentInstallCoordinator.getInstance(application)
     private val setupPrefs = application.getSharedPreferences(SETUP_PREFS_NAME, Context.MODE_PRIVATE)
     private val layoutPrefs = application.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -40,21 +48,132 @@ class NexoraLauncherViewModel(application: Application) : AndroidViewModel(appli
     )
     val uiState: StateFlow<NexoraUiState> = _uiState.asStateFlow()
 
+    private val installSnapshotListener =
+        ComponentInstallCoordinator.SnapshotListener { snapshot: ComponentInstallCoordinator.InstallSnapshot ->
+            applyInstallSnapshot(snapshot)
+        }
+
     init {
+        installCoordinator.addListener(installSnapshotListener)
         refreshDiagnostics()
+    }
+
+    override fun onCleared() {
+        installCoordinator.removeListener(installSnapshotListener)
+        super.onCleared()
+    }
+
+    private fun applyInstallSnapshot(snapshot: ComponentInstallCoordinator.InstallSnapshot) {
+        val states: List<ComponentInstallerManager.ComponentState> = snapshot.states
+        val mapped: List<SetupComponentItem> = states.map { st: ComponentInstallerManager.ComponentState ->
+            mapComponentState(st)
+        }
+        val allValid: Boolean = ComponentInstallerManager.areAllMandatoryInstalled(states)
+        val canStart: Boolean = !snapshot.running && ComponentInstallerManager.hasAnyActionableComponent(states)
+        val remaining: Long = ComponentInstallerManager.getTotalDownloadBytes(states)
+
+        _uiState.update { current ->
+            current.copy(
+                setupComponents = if (mapped.isNotEmpty()) mapped else current.setupComponents,
+                setupInstalling = snapshot.running,
+                setupOverallPercent = snapshot.overallPercent,
+                setupDownloadPercent = snapshot.downloadPercent,
+                setupVerifyPercent = snapshot.verifyPercent,
+                setupExtractPercent = snapshot.extractPercent,
+                setupInstallPercent = snapshot.installPercent,
+                setupActiveComponentName = snapshot.activeComponentName,
+                setupActiveStage = snapshot.activeStage,
+                setupInstallMessage = snapshot.message,
+                setupAllMandatoryValid = allValid || current.setupAllMandatoryValid,
+                setupCanStartInstall = canStart,
+                setupRemainingBytes = remaining,
+                setupError = if (snapshot.finished && !snapshot.allSucceeded && !snapshot.cancelled && snapshot.message.isNotBlank()) {
+                    snapshot.message
+                } else if (snapshot.running || snapshot.allSucceeded) {
+                    null
+                } else {
+                    current.setupError
+                },
+            )
+        }
+
+        if (snapshot.finished) {
+            refreshDiagnostics()
+        }
+    }
+
+    fun startComponentInstall(onlyComponentId: String? = null) {
+        val started: Boolean = installCoordinator.startInstall(onlyComponentId)
+        if (!started) {
+            _uiState.update {
+                it.copy(lastNotification = "Instalasi komponen sedang berjalan.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                setupInstalling = true,
+                setupError = null,
+                setupInstallMessage = "Menyiapkan antrean komponen...",
+            )
+        }
+    }
+
+    fun cancelComponentInstall() {
+        installCoordinator.cancelInstall()
+        _uiState.update {
+            it.copy(
+                setupInstallMessage = "Membatalkan instalasi... file .part aman untuk dilanjutkan.",
+            )
+        }
     }
 
     fun refreshDiagnostics() {
         viewModelScope.launch {
             val current = _uiState.value
             val refreshed = try {
-                coordinator.loadSnapshot(
+                val baseSnapshot = coordinator.loadSnapshot(
                     currentGlass = current.glassConfig,
                     existingTasks = current.tasks,
-                ).copy(
-                    setupCompleted = setupPrefs.getBoolean(KEY_SETUP_COMPLETED, false),
+                )
+                val app = getApplication<Application>()
+                val evalResult = withContext(Dispatchers.IO) {
+                    val manager = ComponentInstallerManager(app)
+                    val eval = manager.evaluateSetupState(setupStateStore)
+                    val online = manager.isNetworkAvailable
+                    Pair(eval, online)
+                }
+                val eval: ComponentInstallerManager.SetupEvaluation = evalResult.first
+                val isOnline: Boolean = evalResult.second
+                val mappedComponents: List<SetupComponentItem> = eval.states.map { st: ComponentInstallerManager.ComponentState ->
+                    mapComponentState(st)
+                }
+                val setupVerifiedComplete: Boolean =
+                    eval.setupStatus == ComponentInstallerManager.SetupStatus.COMPLETED_VALID
+                val keepLiveInstall: Boolean = installCoordinator.isRunning
+
+                baseSnapshot.copy(
+                    setupCompleted = setupVerifiedComplete,
                     layoutConfig = current.layoutConfig,
-                    setupError = null,
+                    setupError = if (keepLiveInstall) current.setupError else null,
+                    setupComponents = if (keepLiveInstall && current.setupComponents.isNotEmpty()) current.setupComponents else mappedComponents,
+                    setupManifestVersion = eval.manifestVersion,
+                    setupManifestUpdatedAt = eval.manifestUpdatedAt.orEmpty(),
+                    setupInstallRoot = eval.installDirectory.orEmpty(),
+                    setupStatus = eval.setupStatus,
+                    setupAllMandatoryValid = eval.allMandatoryValid,
+                    setupCanStartInstall = !keepLiveInstall && ComponentInstallerManager.hasAnyActionableComponent(eval.states),
+                    setupNetworkOnline = isOnline,
+                    setupRemainingBytes = if (keepLiveInstall) current.setupRemainingBytes else ComponentInstallerManager.getTotalDownloadBytes(eval.states),
+                    setupInstalling = keepLiveInstall,
+                    setupOverallPercent = if (keepLiveInstall) current.setupOverallPercent else ComponentInstallerManager.computeOverallPercent(eval.states),
+                    setupDownloadPercent = if (keepLiveInstall) current.setupDownloadPercent else ComponentInstallerManager.computeDownloadPercent(eval.states),
+                    setupVerifyPercent = if (keepLiveInstall) current.setupVerifyPercent else 0,
+                    setupExtractPercent = if (keepLiveInstall) current.setupExtractPercent else 0,
+                    setupInstallPercent = if (keepLiveInstall) current.setupInstallPercent else 0,
+                    setupActiveComponentName = if (keepLiveInstall) current.setupActiveComponentName else "",
+                    setupActiveStage = if (keepLiveInstall) current.setupActiveStage else "idle",
+                    setupInstallMessage = if (keepLiveInstall) current.setupInstallMessage else "",
                 )
             } catch (e: Exception) {
                 current.copy(
@@ -64,6 +183,32 @@ class NexoraLauncherViewModel(application: Application) : AndroidViewModel(appli
             }
             _uiState.value = refreshed
         }
+    }
+
+    private fun mapComponentState(st: ComponentInstallerManager.ComponentState): SetupComponentItem {
+        val spec = st.spec
+        return SetupComponentItem(
+            id = spec.id.orEmpty(),
+            name = spec.name.orEmpty(),
+            description = spec.description.orEmpty(),
+            version = st.version.orEmpty(),
+            mandatory = spec.mandatory,
+            supportedOnAbi = spec.supportedOnAbi,
+            status = st.status,
+            sourceKind = st.sourceKind,
+            detail = st.detail.orEmpty(),
+            progressPercent = st.progressPercent,
+            downloadPercent = st.downloadPercent,
+            downloadedBytes = st.downloadedBytes,
+            packageSizeBytes = st.packageSizeBytes,
+            speedBytesPerSec = st.speedBytesPerSec,
+            hasResumablePart = st.hasResumablePart,
+            repairNeeded = st.repairNeeded,
+            repairReason = st.repairReason.orEmpty(),
+            isPackageAvailable = st.isPackageAvailable,
+            isRemoteDownload = st.isRemoteDownload,
+            isBlocked = st.isBlocked,
+        )
     }
 
     fun updateLayoutConfig(transform: (NexoraLayoutConfig) -> NexoraLayoutConfig) {
@@ -125,41 +270,55 @@ class NexoraLauncherViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun completeFirstTimeSetup() {
-        val state = _uiState.value
-        val compatible = state.runtimes.filter { it.compatible }
-        val runtimesOk = compatible.isNotEmpty() && compatible.all { it.complete }
-        val renderersOk = state.renderers.any { it.isReady }
-        if (!runtimesOk || !renderersOk || state.setupError != null) {
-            _uiState.update {
-                it.copy(
-                    lastNotification = "Mandatory runtime or renderer binaries are missing; setup not marked complete.",
-                )
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    val manager = ComponentInstallerManager(app)
+                    manager.persistCompletedSetup(setupStateStore, null)
+                }
+                setupPrefs.edit()
+                    .putBoolean(KEY_SETUP_COMPLETED, true)
+                    .putLong(KEY_SETUP_COMPLETED_AT, System.currentTimeMillis())
+                    .apply()
+                _uiState.update {
+                    it.copy(
+                        setupCompleted = true,
+                        setupError = null,
+                        setupAllMandatoryValid = true,
+                        setupStatus = ComponentInstallerManager.SetupStatus.COMPLETED_VALID,
+                        lastNotification = "First-Time Setup selesai dan tersimpan permanen.",
+                    )
+                }
+                refreshDiagnostics()
+            } catch (e: Exception) {
+                val msg = e.message ?: "Komponen wajib belum lengkap atau belum terverifikasi di disk."
+                _uiState.update {
+                    it.copy(
+                        setupError = msg,
+                        lastNotification = msg,
+                    )
+                }
             }
-            return
-        }
-        setupPrefs.edit()
-            .putBoolean(KEY_SETUP_COMPLETED, true)
-            .putLong(KEY_SETUP_COMPLETED_AT, System.currentTimeMillis())
-            .apply()
-        _uiState.update {
-            it.copy(
-                setupCompleted = true,
-                setupError = null,
-                lastNotification = "First-Time Setup completed. Wizard will stay hidden on future launches.",
-            )
         }
     }
 
     fun resetFirstTimeSetup() {
-        setupPrefs.edit()
-            .remove(KEY_SETUP_COMPLETED)
-            .remove(KEY_SETUP_COMPLETED_AT)
-            .apply()
-        _uiState.update {
-            it.copy(
-                setupCompleted = false,
-                lastNotification = "First-Time Setup reset. Onboarding wizard re-enabled.",
-            )
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                setupStateStore.clear()
+            }
+            setupPrefs.edit()
+                .remove(KEY_SETUP_COMPLETED)
+                .remove(KEY_SETUP_COMPLETED_AT)
+                .apply()
+            _uiState.update {
+                it.copy(
+                    setupCompleted = false,
+                    lastNotification = "First-Time Setup direset. Wizard akan tampil kembali.",
+                )
+            }
+            refreshDiagnostics()
         }
     }
 

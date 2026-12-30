@@ -22,8 +22,8 @@ permissions:
   contents: write
 
 env:
-  ANDROID_COMPILE_SDK: '34'
-  ANDROID_BUILD_TOOLS: '34.0.0'
+  ANDROID_COMPILE_SDK: '35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
   ANDROID_NDK_VERSION: '26.1.10909125'
   ANDROID_CMAKE_VERSION: '3.22.1'
   GRADLE_VERSION: '8.9'
@@ -31,7 +31,7 @@ env:
 
 jobs:
   build-full-bundled-apks:
-    name: Bundle Components & Build NEXORA-Full-Debug-ARM64.apk / NEXORA-Full-Debug-ARMv7.apk
+    name: Bundle Components & Build NEXORA-FULL-ARM64-Debug.apk / NEXORA-FULL-ARMv7-Debug.apk
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,8 +56,8 @@ jobs:
           accept-android-sdk-licenses: true
           packages: >-
             platform-tools
-            platforms;android-34
-            build-tools;34.0.0
+            platforms;android-35
+            build-tools;35.0.0
             cmdline-tools;latest
             ${{ (github.event.inputs.enable_ndk || 'true') == 'true' && 'ndk;26.1.10909125 cmake;3.22.1' || '' }}
 
@@ -65,6 +65,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Activate Gradle Kotlin DSL (Compose UI + Room/KSP)
+        working-directory: android-project
+        run: |
+          set -euo pipefail
+          rm -f settings.gradle build.gradle app/build.gradle
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          echo "Kotlin DSL + Compose UI active."
 
       - name: Cache verified upstream component downloads
         uses: actions/cache@v4
@@ -111,8 +122,8 @@ jobs:
             -Pnexora.enableNdk="$ENABLE_NDK" \
             --no-daemon
           ./scripts/verify-full-apk.sh \
-            app/build/outputs/apk/arm64/debug/NEXORA-Full-Debug-ARM64.apk \
-            app/build/outputs/apk/armv7/debug/NEXORA-Full-Debug-ARMv7.apk \
+            app/build/outputs/apk/arm64/debug/NEXORA-FULL-ARM64-Debug.apk \
+            app/build/outputs/apk/armv7/debug/NEXORA-FULL-ARMv7-Debug.apk \
             debug \
             $NDK_FLAG
 
@@ -121,8 +132,8 @@ jobs:
         with:
           name: nexora-full-debug-apks
           path: |
-            android-project/app/build/outputs/apk/arm64/debug/NEXORA-Full-Debug-ARM64.apk
-            android-project/app/build/outputs/apk/armv7/debug/NEXORA-Full-Debug-ARMv7.apk
+            android-project/app/build/outputs/apk/arm64/debug/NEXORA-FULL-ARM64-Debug.apk
+            android-project/app/build/outputs/apk/armv7/debug/NEXORA-FULL-ARMv7-Debug.apk
             android-project/dist-full-reports/*
           if-no-files-found: error
 
@@ -141,7 +152,7 @@ jobs:
             echo "Release keystore secrets not set; skipping signed Release Full APK step."
           fi
 
-      - name: Build, Sign & Verify Release Full APKs (NEXORA-ARM64-Full.apk & NEXORA-ARMv7-Full.apk)
+      - name: Build, Sign & Verify Release Full APKs (NEXORA-FULL-ARM64-Release.apk & NEXORA-FULL-ARMv7-Release.apk)
         if: steps.ks.outputs.available == 'true'
         working-directory: android-project
         env:
@@ -164,8 +175,8 @@ jobs:
             -Pnexora.enableNdk="$ENABLE_NDK" \
             --no-daemon
           ./scripts/verify-full-apk.sh \
-            app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk \
-            app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk \
+            app/build/outputs/apk/arm64/release/NEXORA-FULL-ARM64-Release.apk \
+            app/build/outputs/apk/armv7/release/NEXORA-FULL-ARMv7-Release.apk \
             release \
             $NDK_FLAG
 
@@ -179,8 +190,8 @@ jobs:
         with:
           name: nexora-full-release-apks
           path: |
-            android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk
-            android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk
+            android-project/app/build/outputs/apk/arm64/release/NEXORA-FULL-ARM64-Release.apk
+            android-project/app/build/outputs/apk/armv7/release/NEXORA-FULL-ARMv7-Release.apk
             android-project/dist-full-reports/*
           if-no-files-found: error
 
@@ -189,8 +200,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            android-project/app/build/outputs/apk/arm64/release/NEXORA-ARM64-Full.apk
-            android-project/app/build/outputs/apk/armv7/release/NEXORA-ARMv7-Full.apk
+            android-project/app/build/outputs/apk/arm64/release/NEXORA-FULL-ARM64-Release.apk
+            android-project/app/build/outputs/apk/armv7/release/NEXORA-FULL-ARMv7-Release.apk
             android-project/dist-full-reports/SHA256SUMS-FULL.txt
             android-project/dist-full-reports/APK-CONTENTS-REPORT.txt
           generate_release_notes: true

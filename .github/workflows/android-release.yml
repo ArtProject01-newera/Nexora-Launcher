@@ -22,8 +22,8 @@ permissions:
   contents: read
 
 env:
-  ANDROID_COMPILE_SDK: '34'
-  ANDROID_BUILD_TOOLS: '34.0.0'
+  ANDROID_COMPILE_SDK: '35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
   GRADLE_VERSION: '8.9'
   JAVA_VERSION: '17'
 
@@ -50,12 +50,22 @@ jobs:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Activate Gradle Kotlin DSL (Compose UI + Room/KSP)
+        run: |
+          set -euo pipefail
+          rm -f settings.gradle build.gradle app/build.gradle
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          echo "Kotlin DSL + Compose UI active."
 
       - name: Verify Android SDK, Java, Gradle & adb
         run: |
@@ -155,12 +165,22 @@ jobs:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Activate Gradle Kotlin DSL (Compose UI + Room/KSP)
+        run: |
+          set -euo pipefail
+          rm -f settings.gradle build.gradle app/build.gradle
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          echo "Kotlin DSL + Compose UI active."
 
       - name: Verify Android SDK, Java, Gradle & adb
         run: |
@@ -311,13 +331,24 @@ jobs:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         with:
           accept-android-sdk-licenses: true
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Setup Gradle 8.9
         if: steps.check-keystore.outputs.configured == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Activate Gradle Kotlin DSL (Compose UI + Room/KSP)
+        if: steps.check-keystore.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          rm -f settings.gradle build.gradle app/build.gradle
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          echo "Kotlin DSL + Compose UI active."
 
       - name: Verify Android SDK, Java, Gradle & adb
         if: steps.check-keystore.outputs.configured == 'true'

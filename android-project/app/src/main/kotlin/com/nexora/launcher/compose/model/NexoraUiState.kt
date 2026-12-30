@@ -5,6 +5,47 @@ import com.nexora.launcher.compose.theme.GlassConfig
 import com.nexora.launcher.compose.theme.NexoraLayoutConfig
 import com.nexora.launcher.engine.RendererProfileManager
 import com.nexora.launcher.launch.LaunchConfig
+import com.nexora.launcher.runtime.ComponentInstallerManager
+
+@Immutable
+data class SetupComponentItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val version: String,
+    val mandatory: Boolean,
+    val supportedOnAbi: Boolean,
+    val status: ComponentInstallerManager.Status,
+    val sourceKind: ComponentInstallerManager.SourceKind,
+    val detail: String,
+    val progressPercent: Int,
+    val downloadPercent: Int,
+    val downloadedBytes: Long,
+    val packageSizeBytes: Long,
+    val speedBytesPerSec: Long,
+    val hasResumablePart: Boolean,
+    val repairNeeded: Boolean,
+    val repairReason: String,
+    val isPackageAvailable: Boolean,
+    val isRemoteDownload: Boolean,
+    val isBlocked: Boolean,
+) {
+    val isInstalled: Boolean get() = status == ComponentInstallerManager.Status.INSTALLED
+    val isBusy: Boolean get() = ComponentInstallerManager.isBusyStatus(status)
+    val statusBadge: String
+        get() = when (status) {
+            ComponentInstallerManager.Status.INSTALLED -> "INSTALLED"
+            ComponentInstallerManager.Status.READY_TO_DOWNLOAD ->
+                if (hasResumablePart) "RESUME" else "READY"
+            ComponentInstallerManager.Status.WAITING ->
+                if (isPackageAvailable) "READY" else "WAITING"
+            ComponentInstallerManager.Status.DOWNLOADING -> "DOWNLOADING"
+            ComponentInstallerManager.Status.VERIFYING -> "VERIFYING"
+            ComponentInstallerManager.Status.INSTALLING -> "INSTALLING"
+            ComponentInstallerManager.Status.FAILED -> "FAILED"
+            ComponentInstallerManager.Status.NOT_AVAILABLE -> "NOT AVAILABLE"
+        }
+}
 
 @Immutable
 data class RuntimeStatusItem(
@@ -96,6 +137,24 @@ data class NexoraUiState(
     val setupCompleted: Boolean = false,
     val setupError: String? = null,
     val accountRedirectReason: String? = null,
+    val setupComponents: List<SetupComponentItem> = emptyList(),
+    val setupManifestVersion: Int = 0,
+    val setupManifestUpdatedAt: String = "",
+    val setupInstallRoot: String = "",
+    val setupStatus: ComponentInstallerManager.SetupStatus = ComponentInstallerManager.SetupStatus.NEEDS_SETUP,
+    val setupAllMandatoryValid: Boolean = false,
+    val setupCanStartInstall: Boolean = false,
+    val setupNetworkOnline: Boolean = false,
+    val setupRemainingBytes: Long = 0L,
+    val setupInstalling: Boolean = false,
+    val setupOverallPercent: Int = 0,
+    val setupDownloadPercent: Int = 0,
+    val setupVerifyPercent: Int = 0,
+    val setupExtractPercent: Int = 0,
+    val setupInstallPercent: Int = 0,
+    val setupActiveComponentName: String = "",
+    val setupActiveStage: String = "idle",
+    val setupInstallMessage: String = "",
 ) {
     val activeAccount: AccountItemUi?
         get() = accounts.firstOrNull { it.isActive }

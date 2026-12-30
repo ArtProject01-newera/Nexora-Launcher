@@ -16,7 +16,13 @@ public class SplashActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable launchMain = () -> {
         if (isFinishing() || isDestroyed()) return;
-        startActivity(new Intent(SplashActivity.this, MainActivity.class));
+        Class<?> target = MainActivity.class;
+        try {
+            target = Class.forName("com.nexora.launcher.compose.NexoraComposeActivity");
+        } catch (ClassNotFoundException ignored) {
+            // Fallback only if built with legacy Groovy script excluding Kotlin/Compose sources
+        }
+        startActivity(new Intent(SplashActivity.this, target));
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
     };
