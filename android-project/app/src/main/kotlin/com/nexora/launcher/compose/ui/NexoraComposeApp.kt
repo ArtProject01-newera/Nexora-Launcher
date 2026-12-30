@@ -1,5 +1,9 @@
 package com.nexora.launcher.compose.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -7,10 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Menu
@@ -23,8 +30,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,9 +44,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,12 +59,17 @@ import com.nexora.launcher.compose.theme.NavPanelSide
 import com.nexora.launcher.compose.theme.NexoraColors
 import com.nexora.launcher.compose.theme.NexoraGlassTheme
 import com.nexora.launcher.compose.ui.screens.AccountsScreen
-import com.nexora.launcher.compose.ui.screens.ContentModuleScreen
 import com.nexora.launcher.compose.ui.screens.ControlsHubScreen
+import com.nexora.launcher.compose.ui.screens.DownloadsHubScreen
+import com.nexora.launcher.compose.ui.screens.FilesHubScreen
 import com.nexora.launcher.compose.ui.screens.FirstTimeSetupScreen
 import com.nexora.launcher.compose.ui.screens.HomeDashboardScreen
+import com.nexora.launcher.compose.ui.screens.ModContentScreen
+import com.nexora.launcher.compose.ui.screens.ModpacksHubScreen
 import com.nexora.launcher.compose.ui.screens.SettingsHubScreen
+import com.nexora.launcher.compose.ui.screens.VersionsHubScreen
 import com.nexora.launcher.compose.ui.screens.WelcomeAccountScreen
+import com.nexora.launcher.content.ContentManager
 import kotlinx.coroutines.launch
 
 /**
@@ -174,10 +187,37 @@ fun NexoraComposeApp(viewModel: NexoraLauncherViewModel) {
                                 onUpdateLayout = viewModel::updateLayoutConfig,
                                 onResetLayout = viewModel::resetLayoutConfig,
                             )
-                            else -> ContentModuleScreen(
-                                destination = activeDest,
+                            NexoraDestination.VERSIONS -> VersionsHubScreen(
                                 state = state,
-                                onRescan = viewModel::refreshDiagnostics,
+                                onRefreshInstalled = viewModel::refreshDiagnostics,
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
+                            )
+                            NexoraDestination.MODS -> ModContentScreen(
+                                category = ContentManager.Category.MOD,
+                                title = "Mods",
+                                state = state,
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
+                            )
+                            NexoraDestination.MODPACKS -> ModpacksHubScreen(
+                                onNavigate = { activeDest = it },
+                            )
+                            NexoraDestination.RESOURCE_PACKS -> ModContentScreen(
+                                category = ContentManager.Category.RESOURCE_PACK,
+                                title = "Resource Packs",
+                                state = state,
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
+                            )
+                            NexoraDestination.SHADERS -> ModContentScreen(
+                                category = ContentManager.Category.SHADER_PACK,
+                                title = "Shaders",
+                                state = state,
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
+                            )
+                            NexoraDestination.DOWNLOADS -> DownloadsHubScreen(
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
+                            )
+                            NexoraDestination.FILES -> FilesHubScreen(
+                                onNotify = { msg: String -> scope.launch { snackbarHost.showSnackbar(msg) } },
                             )
                         }
                     }
@@ -189,27 +229,56 @@ fun NexoraComposeApp(viewModel: NexoraLauncherViewModel) {
                         snackbarHost = { SnackbarHost(hostState = snackbarHost) },
                     ) { innerPadding ->
                         val railBlock: @Composable () -> Unit = {
-                            NavigationRail(
-                                containerColor = NexoraColors.Surface.copy(alpha = 0.72f),
+                            Column(
                                 modifier = Modifier
+                                    .width(142.dp)
                                     .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
+                                    .background(NexoraColors.Surface.copy(alpha = 0.72f))
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = NexoraColors.GlassBorderSubtle,
+                                    )
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "NEXORA",
-                                    fontSize = 10.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = NexoraColors.Secondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
                                 allItems.forEach { dest ->
-                                    NavigationRailItem(
-                                        selected = activeDest == dest,
-                                        onClick = { activeDest = dest },
-                                        icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                        label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
-                                    )
+                                    val selected = activeDest == dest
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) NexoraColors.Primary.copy(alpha = 0.85f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable { activeDest = dest }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = dest.icon,
+                                            contentDescription = dest.label,
+                                            tint = if (selected) Color.White else NexoraColors.TextSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = dest.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) Color.White else NexoraColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }

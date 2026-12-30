@@ -37,7 +37,7 @@
             android:name=".SplashActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
             android:exported="true"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.NexoraLauncher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -49,14 +49,14 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
             android:exported="false"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".compose.NexoraComposeActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize"
             android:exported="false"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.NexoraLauncher"
             android:windowSoftInputMode="adjustResize" />
 
@@ -65,13 +65,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
             android:exported="false"
             android:launchMode="singleTask"
-            android:screenOrientation="fullSensor" />
+            android:screenOrientation="sensorLandscape" />
 
         <activity
             android:name=".controls.ControlEditorActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
             android:exported="false"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.NexoraLauncher"
             android:windowSoftInputMode="adjustPan|stateHidden" />
 
