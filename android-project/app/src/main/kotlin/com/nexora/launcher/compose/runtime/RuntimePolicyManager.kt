@@ -68,8 +68,8 @@ object RuntimePolicyManager {
                 reason = "Using recommended Java $recommended for MC $mcVersionId.",
             )
             SelectionPolicy.AUTOMATIC -> {
-                val isRecInstalled = runtimeManager?.let {
-                    runCatching { it.inspectRuntime(recommended).complete }.getOrDefault(false)
+                val isRecInstalled: Boolean = runtimeManager?.let { manager: JavaRuntimeManager ->
+                    runCatching<Boolean> { manager.isRuntimeComplete(recommended) }.getOrDefault(false)
                 } ?: false
                 if (isRecInstalled || runtimeManager == null) {
                     ResolutionResult(
@@ -79,9 +79,9 @@ object RuntimePolicyManager {
                         reason = "Auto-selected Java $recommended for MC $mcVersionId.",
                     )
                 } else {
-                    val candidates = listOf(21, 17, 8).filter { it != recommended }
-                    val fallback = candidates.firstOrNull { major ->
-                        runCatching { runtimeManager.inspectRuntime(major).complete }.getOrDefault(false)
+                    val candidates: List<Int> = listOf(21, 17, 8).filter { major: Int -> major != recommended }
+                    val fallback: Int = candidates.firstOrNull { major: Int ->
+                        runCatching<Boolean> { runtimeManager.isRuntimeComplete(major) }.getOrDefault(false)
                     } ?: recommended
                     ResolutionResult(
                         selectedJavaMajor = fallback,

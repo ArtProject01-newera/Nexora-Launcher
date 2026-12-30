@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,9 +69,9 @@ fun HomeDashboardScreen(
         )
 
         // Hero Launch Card (PLAY prominent) + Readiness Ring
-        val heroBlock: @Composable () -> Unit = {
+        val heroBlock: @Composable (Modifier, Modifier) -> Unit = { heroModifier: Modifier, statusModifier: Modifier ->
             GlassSurface(
-                modifier = if (isWideScreen) Modifier.weight(1.75f) else Modifier.fillMaxWidth(),
+                modifier = heroModifier,
                 cornerRadius = 22.dp,
                 strong = true,
             ) {
@@ -144,7 +145,7 @@ fun HomeDashboardScreen(
             else Spacer(modifier = Modifier.height(12.dp))
 
             GlassSurface(
-                modifier = if (isWideScreen) Modifier.weight(1f) else Modifier.fillMaxWidth(),
+                modifier = statusModifier,
                 cornerRadius = 22.dp,
             ) {
                 Row(
@@ -173,9 +174,13 @@ fun HomeDashboardScreen(
 
         if (layout.showHomeHero) {
             if (isWideScreen) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) { heroBlock() }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    heroBlock(Modifier.weight(1.75f), Modifier.weight(1f))
+                }
             } else {
-                Column(modifier = Modifier.fillMaxWidth()) { heroBlock() }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    heroBlock(Modifier.fillMaxWidth(), Modifier.fillMaxWidth())
+                }
             }
         }
 
@@ -296,7 +301,7 @@ fun HomeDashboardScreen(
     }
 }
 
-private fun homeTileVisuals(index: Int, state: NexoraUiState) = when (index) {
+private fun homeTileVisuals(index: Int, state: NexoraUiState): Triple<ImageVector, Pair<Color, Color>, String> = when (index) {
     0 -> Triple(
         Icons.Rounded.AccountCircle,
         NexoraColors.Primary to NexoraColors.Secondary,

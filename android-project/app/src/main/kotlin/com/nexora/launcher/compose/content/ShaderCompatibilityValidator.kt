@@ -92,7 +92,7 @@ object ShaderCompatibilityValidator {
 
     fun detectShaderMod(modsDir: File): String? {
         if (!modsDir.isDirectory) return null
-        val jars = modsDir.listFiles { f -> f.isFile && f.name.endsWith(".jar", ignoreCase = true) }
+        val jars = modsDir.listFiles { f: File -> f.isFile && f.name.endsWith(".jar", ignoreCase = true) }
             ?: return null
         for (jar in jars) {
             val lower = jar.name.lowercase(Locale.ROOT)

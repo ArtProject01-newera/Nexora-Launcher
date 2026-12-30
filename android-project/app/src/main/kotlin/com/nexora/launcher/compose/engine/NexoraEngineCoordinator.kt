@@ -1,6 +1,7 @@
 package com.nexora.launcher.compose.engine
 
 import android.content.Context
+import com.nexora.launcher.auth.MicrosoftAuthManager
 import com.nexora.launcher.auth.OfflineAccountManager
 import com.nexora.launcher.compose.model.AccountItemUi
 import com.nexora.launcher.compose.model.LauncherTaskUi
@@ -47,8 +48,8 @@ class NexoraEngineCoordinator(context: Context) {
             LaunchConfig.ARM64_MAX_HEAP_MB
         }
 
-        val runtimeItems = listOf(8, 17, 21, 25).map { major ->
-            val supported = JavaRuntimeManager.isJavaSupportedOnAbi(major, hw.primaryAbi)
+        val runtimeItems: List<RuntimeStatusItem> = listOf(8, 17, 21, 25).map { major: Int ->
+            val supported: Boolean = JavaRuntimeManager.isJavaSupportedOnAbi(major, hw.primaryAbi)
             val missing = if (supported) {
                 javaManager.getMissingRuntimeFiles(major)
             } else {
@@ -64,7 +65,7 @@ class NexoraEngineCoordinator(context: Context) {
             )
         }
 
-        val rendererItems = LaunchConfig.Renderer.entries.map { r ->
+        val rendererItems: List<RendererStatusItem> = LaunchConfig.Renderer.entries.map { r: LaunchConfig.Renderer ->
             val eval = RendererProfileManager.evaluateRenderer(
                 appContext,
                 r,
@@ -84,16 +85,18 @@ class NexoraEngineCoordinator(context: Context) {
             )
         }
 
-        val msManager = com.nexora.launcher.auth.MicrosoftAuthManager(appContext)
-        val msProfile = msManager.cachedProfile
-        val msItems = if (msProfile != null && !msProfile.uuid.isNullOrBlank() && !msProfile.username.isNullOrBlank()) {
+        val msManager = MicrosoftAuthManager(appContext)
+        val msProfile: MicrosoftAuthManager.MinecraftProfile? = msManager.cachedProfile
+        val msUuid: String? = msProfile?.uuid
+        val msUsername: String? = msProfile?.username
+        val msItems: List<AccountItemUi> = if (msProfile != null && !msUuid.isNullOrBlank() && !msUsername.isNullOrBlank()) {
             val valid = msManager.isSessionValid(msProfile)
             val expired = msProfile.expiresAtEpochMs in 1..System.currentTimeMillis()
             listOf(
                 AccountItemUi(
-                    id = "ms_${msProfile.uuid}",
-                    username = msProfile.username,
-                    uuid = msProfile.uuid,
+                    id = "ms_$msUuid",
+                    username = msUsername,
+                    uuid = msUuid,
                     modeLabel = "Microsoft Account",
                     isActive = valid && offlineAccounts.activeProfileId == null,
                     isMicrosoft = true,
@@ -109,8 +112,8 @@ class NexoraEngineCoordinator(context: Context) {
             emptyList()
         }
 
-        val activeId = offlineAccounts.activeProfileId
-        val accountItems = msItems + offlineAccounts.listProfiles().map { profile ->
+        val activeId: String? = offlineAccounts.activeProfileId
+        val accountItems: List<AccountItemUi> = msItems + offlineAccounts.listProfiles().map { profile: OfflineAccountManager.OfflineProfile ->
             AccountItemUi(
                 id = profile.id,
                 username = profile.username,
@@ -123,10 +126,10 @@ class NexoraEngineCoordinator(context: Context) {
             )
         }
 
-        val vanillaVersions = versionStore.installedVersionIds.sortedDescending().map { id ->
+        val vanillaVersions: List<VersionItemUi> = versionStore.installedVersionIds.sortedDescending().map { id: String ->
             VersionItemUi(versionId = id, loaderType = "VANILLA", baseMcVersion = id, installed = true)
         }
-        val loaderVersions = versionStore.installedLoaderProfiles.map { lp ->
+        val loaderVersions: List<VersionItemUi> = versionStore.installedLoaderProfiles.map { lp: InstalledVersionStore.LoaderProfileInfo ->
             VersionItemUi(
                 versionId = lp.profileId,
                 loaderType = lp.loaderType,
@@ -144,10 +147,10 @@ class NexoraEngineCoordinator(context: Context) {
         val blocker = if (diagnostics.allReady) {
             null
         } else {
-            diagnostics.lines.firstOrNull {
-                it.contains("MISSING", ignoreCase = true) ||
-                    it.contains("Not Installed", ignoreCase = true) ||
-                    it.contains("Not Compatible", ignoreCase = true)
+            diagnostics.lines.firstOrNull { line: String ->
+                line.contains("MISSING", ignoreCase = true) ||
+                    line.contains("Not Installed", ignoreCase = true) ||
+                    line.contains("Not Compatible", ignoreCase = true)
             } ?: "Required native .so libraries or OpenJDK Mobile Runtime are not yet packaged."
         }
 
@@ -173,7 +176,7 @@ class NexoraEngineCoordinator(context: Context) {
             gl4esNoError = config.gl4esNoError,
             zinkLazyDescriptors = config.zinkLazyDescriptors,
             mobileGluesMultidraw = config.mobileGluesMultidraw,
-            gameDirectory = fileManager.minecraftDir.absolutePath,
+            gameDirectory = fileManager.rootDir.absolutePath,
             runtimes = runtimeItems,
             renderers = rendererItems,
             accounts = accountItems,
@@ -215,7 +218,7 @@ class NexoraEngineCoordinator(context: Context) {
     }
 
     suspend fun signOutMicrosoft() = withContext(Dispatchers.IO) {
-        com.nexora.launcher.auth.MicrosoftAuthManager(appContext).signOut()
+        MicrosoftAuthManager(appContext).signOut()
     }
 
     suspend fun exportConfigJson(): String = withContext(Dispatchers.IO) {

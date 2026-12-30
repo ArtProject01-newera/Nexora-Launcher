@@ -41,7 +41,7 @@ class InstanceManager(private val minecraftDir: File) {
 
     fun listInstances(): List<InstanceProfile> {
         val root = instancesRoot
-        val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
+        val dirs = root.listFiles { f: File -> f.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { dir ->
             val manifest = File(dir, MANIFEST_FILE)
             if (!manifest.isFile) null else readManifest(manifest, dir.name)

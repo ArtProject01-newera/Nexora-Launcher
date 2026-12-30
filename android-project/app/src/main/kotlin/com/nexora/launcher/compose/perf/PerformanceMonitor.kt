@@ -112,7 +112,7 @@ class PerformanceMonitor(
 
     private fun listFilesIn(dir: File): List<LogEntryFile> {
         if (!dir.isDirectory) return emptyList()
-        return dir.listFiles { f -> f.isFile }
+        return dir.listFiles { f: File -> f.isFile }
             ?.sortedByDescending { it.lastModified() }
             ?.map {
                 LogEntryFile(
