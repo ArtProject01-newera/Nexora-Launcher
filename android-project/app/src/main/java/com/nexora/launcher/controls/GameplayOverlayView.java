@@ -141,6 +141,15 @@ public class GameplayOverlayView extends FrameLayout {
                 lp.topMargin = Math.round(layout.joystickY * h);
                 joystick.setEditMode(editMode);
                 joystick.setAlpha(editMode ? 0.94f : clamp(layout.joystickOpacity * globalOpacity, 0.12f, 1.0f));
+                if (inputController != null) {
+                    inputController.setJoystickConfig(
+                            layout.joystickDeadzone,
+                            layout.joystickSensitivity,
+                            layout.joystickDiagonal,
+                            layout.joystickAutoSprint,
+                            layout.joystickSprintThreshold
+                    );
+                }
                 joystick.setVectorListener((nx, ny) -> {
                     if (inputController != null) inputController.setJoystickVector(nx, ny);
                 });
@@ -255,6 +264,9 @@ public class GameplayOverlayView extends FrameLayout {
                 : (toggleOn ? 1.0f : clamp(btn.opacity * globalOpacity, 0.12f, 1.0f));
         tv.setAlpha(targetAlpha);
         tv.setRotation(btn.rotation);
+        float btnScale = clamp(btn.scale <= 0f ? 1.0f : btn.scale, 0.5f, 2.0f);
+        tv.setScaleX(btnScale);
+        tv.setScaleY(btnScale);
 
         int minPx = Math.round((isPortrait ? 34 : 38) * density);
         int bw = Math.max(minPx, Math.round(btn.width * w));
@@ -295,6 +307,15 @@ public class GameplayOverlayView extends FrameLayout {
         } else {
             fillColor = Color.argb(148, 18, 22, 41);
             strokeColor = Color.argb(175, 148, 163, 184);
+        }
+        if (!active && btn.bgColor != null && !btn.bgColor.trim().isEmpty()
+                && !"#12162B".equalsIgnoreCase(btn.bgColor.trim())) {
+            try {
+                int parsed = Color.parseColor(btn.bgColor.trim());
+                fillColor = Color.argb(175, Color.red(parsed), Color.green(parsed), Color.blue(parsed));
+            } catch (IllegalArgumentException ignored) {
+                // Keep default semantic color
+            }
         }
         bg.setColor(fillColor);
         bg.setCornerRadius(btn.borderRadius * density);

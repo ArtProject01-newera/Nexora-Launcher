@@ -1,0 +1,21 @@
+NEXORA Launcher — Open-Source Licensing Notice (GPL-3.0 Reference)
+==================================================================
+
+Package: com.nexora.launcher
+Reference Architecture: https://github.com/Star1xr/ZalithLauncher2Plus (GPL-3.0-only)
+Native Bridge Reference: PojavLauncher / AngelAuraMC Amethyst-Android (LGPL-3.0-only)
+
+Notice:
+This project references concepts and architecture from ZalithLauncher2Plus (GPL-3.0-only)
+and PojavLauncher (LGPL-3.0-only). All third-party copyrights and license obligations are
+preserved in NOTICE.md and DEPENDENCY_AUDIT.md.
+
+For the full, verbatim text of the GNU General Public License, Version 3 (29 June 2007),
+obtain the official canonical copy from:
+  https://www.gnu.org/licenses/gpl-3.0.txt
+
+Before distributing any binary APK that incorporates or modifies GPL-3.0 source code:
+1. Replace or append this notice with the verbatim GNU General Public License v3.0 text.
+2. Preserve all original copyright and license headers in modified source files.
+3. Document changes clearly in CHANGELOG.md with modification dates.
+4. Provide complete corresponding source code and build instructions under GPL-3.0 §6.

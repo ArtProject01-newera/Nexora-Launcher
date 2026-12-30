@@ -21,8 +21,8 @@ import { formatBytes, nowTimeLabel } from '../utils/storage';
 
 interface ModsViewProps {
   defaultMcVersion: string;
-  initialType?: 'mod' | 'resourcepack' | 'shader';
-  initialLoader?: 'all' | 'fabric' | 'quilt' | 'forge';
+  initialType?: 'mod' | 'modpack' | 'resourcepack' | 'shader';
+  initialLoader?: 'all' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
   installedItems: InstalledContentItem[];
   onAddInstalled: (item: InstalledContentItem) => void;
   onToggleInstalled: (id: string) => void;
@@ -46,9 +46,9 @@ export function ModsView({
   onRemoveInstalled,
   onQueueDownload,
 }: ModsViewProps) {
-  const [projectType, setProjectType] = useState<'mod' | 'resourcepack' | 'shader'>(initialType);
+  const [projectType, setProjectType] = useState<'mod' | 'modpack' | 'resourcepack' | 'shader'>(initialType);
   const [viewMode, setViewMode] = useState<'browse' | 'installed'>('browse');
-  const [loader, setLoader] = useState<'all' | 'fabric' | 'quilt' | 'forge'>(initialLoader);
+  const [loader, setLoader] = useState<'all' | 'fabric' | 'quilt' | 'forge' | 'neoforge'>(initialLoader);
   const [mcVersion, setMcVersion] = useState(defaultMcVersion || '1.21.4');
   const [query, setQuery] = useState('');
   const [localFilter, setLocalFilter] = useState('');
@@ -128,33 +128,98 @@ export function ModsView({
     setImportFeedback(null);
     try {
       let entries: string[] = [];
-      if (file.name.toLowerCase().endsWith('.zip') || file.name.toLowerCase().endsWith('.jar')) {
+      let source: 'modrinth' | 'curseforge' | 'local-zip' = 'local-zip';
+      let title = file.name.replace(/\.(zip|jar|mrpack)$/i, '');
+      let version = 'Local Import';
+      let parsedMc = mcVersion || defaultMcVersion;
+      let parsedLoader: string = projectType === 'mod' ? loader : projectType;
+      let depCount = 0;
+      let description = 'Imported local file metadata.';
+
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.json')) {
+        const manifest = JSON.parse(await file.text()) as {
+          name?: string;
+          version?: string;
+          minecraft?: { version?: string; modLoaders?: Array<{ id?: string }> };
+          files?: Array<unknown>;
+        };
+        if (manifest.minecraft?.version) {
+          source = 'curseforge';
+          title = manifest.name || title;
+          version = manifest.version || 'CurseForge';
+          parsedMc = manifest.minecraft.version;
+          parsedLoader = manifest.minecraft.modLoaders?.[0]?.id ?? 'modpack';
+          depCount = Array.isArray(manifest.files) ? manifest.files.length : 0;
+          description = `CurseForge manifest · ${depCount} mod dependencies resolved`;
+        }
+      } else if (lower.endsWith('.zip') || lower.endsWith('.jar') || lower.endsWith('.mrpack')) {
         const zip = await JSZip.loadAsync(file);
         entries = Object.keys(zip.files).slice(0, 12);
+        const mrIndex = zip.file('modrinth.index.json');
+        const cfManifest = zip.file('manifest.json');
+        if (mrIndex) {
+          const parsed = JSON.parse(await mrIndex.async('text')) as {
+            name?: string;
+            versionId?: string;
+            dependencies?: Record<string, string>;
+            files?: Array<unknown>;
+          };
+          source = 'modrinth';
+          title = parsed.name || title;
+          version = parsed.versionId || 'Modrinth';
+          parsedMc = parsed.dependencies?.minecraft || parsedMc;
+          parsedLoader =
+            parsed.dependencies?.['fabric-loader']
+              ? 'fabric'
+              : parsed.dependencies?.neoforge
+                ? 'neoforge'
+                : parsed.dependencies?.forge
+                  ? 'forge'
+                  : 'modpack';
+          depCount = Array.isArray(parsed.files) ? parsed.files.length : 0;
+          description = `Modrinth .mrpack · ${depCount} files indexed for MC ${parsedMc}`;
+        } else if (cfManifest) {
+          const parsed = JSON.parse(await cfManifest.async('text')) as {
+            name?: string;
+            version?: string;
+            minecraft?: { version?: string; modLoaders?: Array<{ id?: string }> };
+            files?: Array<unknown>;
+          };
+          source = 'curseforge';
+          title = parsed.name || title;
+          version = parsed.version || 'CurseForge';
+          parsedMc = parsed.minecraft?.version || parsedMc;
+          parsedLoader = parsed.minecraft?.modLoaders?.[0]?.id ?? 'modpack';
+          depCount = Array.isArray(parsed.files) ? parsed.files.length : 0;
+          description = `CurseForge pack · ${depCount} mod dependencies indexed`;
+        } else if (entries.length > 0) {
+          description = `Archive inspected (${entries.length}+ entries: ${entries.slice(0, 3).join(', ')})`;
+        }
       }
+
       onAddInstalled({
         id: `loc_${Date.now().toString(36)}`,
         type: projectType,
-        title: file.name.replace(/\.(zip|jar)$/i, ''),
+        title,
         filename: file.name,
-        version: 'Local Import',
-        author: 'Local File',
-        mcVersion: mcVersion || defaultMcVersion,
-        loader: projectType === 'mod' ? loader : projectType,
+        version,
+        author: source === 'curseforge' ? 'CurseForge Import' : source === 'modrinth' ? 'Modrinth Import' : 'Local File',
+        mcVersion: parsedMc,
+        loader: parsedLoader,
         sizeBytes: file.size,
         enabled: true,
-        source: 'local-zip',
+        source,
         addedAt: nowTimeLabel(),
         zipEntries: entries,
-        description:
-          entries.length > 0
-            ? `Archive inspected (${entries.length}+ entries: ${entries.slice(0, 3).join(', ')})`
-            : 'Imported local file metadata.',
+        dependencyCount: depCount || undefined,
+        instanceDir: projectType === 'modpack' ? `.minecraft/instances/${title.toLowerCase().replace(/[^a-z0-9-_]/g, '-')}` : undefined,
+        description,
       });
-      setImportFeedback(`Imported ${file.name} (${formatBytes(file.size)}) into Installed Library.`);
+      setImportFeedback(`Imported ${title} (${formatBytes(file.size)}) into Installed Library.`);
       setViewMode('installed');
     } catch {
-      setImportFeedback(`Failed to parse archive ${file.name}. Make sure it is a valid ZIP/JAR.`);
+      setImportFeedback(`Failed to parse ${file.name}. Use a valid ZIP, JAR, .mrpack, or CurseForge manifest.json.`);
     } finally {
       e.target.value = '';
     }
@@ -174,11 +239,13 @@ export function ModsView({
   }, [installedItems, projectType, localFilter]);
 
   const titleLabel =
-    projectType === 'resourcepack'
-      ? 'Resource Packs'
-      : projectType === 'shader'
-        ? 'Shaders'
-        : 'Mods';
+    projectType === 'modpack'
+      ? 'Modpacks'
+      : projectType === 'resourcepack'
+        ? 'Resource Packs'
+        : projectType === 'shader'
+          ? 'Shaders'
+          : 'Mods';
 
   const fallbackPreview =
     projectType === 'shader'
@@ -224,17 +291,17 @@ export function ModsView({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".zip,.jar"
+            accept=".zip,.jar,.mrpack,.json"
             onChange={handleImportZip}
             className="hidden"
           />
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-500/40 bg-purple-500/15 px-3.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25"
+            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-300/40 bg-purple-500/20 px-3.5 text-xs font-semibold text-purple-100 hover:bg-purple-500/30"
           >
             <Upload className="h-3.5 w-3.5" />
-            Import {projectType === 'mod' ? 'JAR/ZIP' : 'ZIP'}
+            {projectType === 'modpack' ? 'Import .mrpack / CurseForge' : `Import ${projectType === 'mod' ? 'JAR/ZIP' : 'ZIP'}`}
           </button>
         </div>
       </div>
@@ -254,10 +321,11 @@ export function ModsView({
           }}
           className="nx-panel flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center"
         >
-          <div className="flex items-center gap-1 rounded-xl bg-[#090c1a] p-1">
+          <div className="flex items-center gap-1 rounded-xl bg-black/30 p-1">
             {(
               [
                 ['mod', 'Mods'],
+                ['modpack', 'Modpacks'],
                 ['resourcepack', 'Packs'],
                 ['shader', 'Shaders'],
               ] as const
@@ -269,7 +337,7 @@ export function ModsView({
                 className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   projectType === key
                     ? 'bg-[var(--nx-accent)] text-white'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {label}
@@ -278,13 +346,13 @@ export function ModsView({
           </div>
 
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search ${titleLabel.toLowerCase()} (e.g. sodium, iris, complementary)...`}
-              className="nx-input w-full rounded-xl py-2 pl-9 pr-3 text-sm placeholder:text-slate-500"
+              placeholder={`Search ${titleLabel.toLowerCase()} (e.g. sodium, iris, fabulously optimized)...`}
+              className="nx-input w-full rounded-xl py-2 pl-9 pr-3 text-sm placeholder:text-slate-400"
             />
           </div>
 
@@ -293,19 +361,20 @@ export function ModsView({
             value={mcVersion}
             onChange={(e) => setMcVersion(e.target.value)}
             placeholder="MC Version"
-            className="nx-input w-full rounded-xl px-3 py-2 font-mono text-sm placeholder:text-slate-500 lg:w-28"
+            className="nx-input w-full rounded-xl px-3 py-2 font-mono text-sm placeholder:text-slate-400 lg:w-28"
           />
 
           {projectType === 'mod' && (
             <select
               value={loader}
-              onChange={(e) => setLoader(e.target.value as 'all' | 'fabric' | 'quilt' | 'forge')}
+              onChange={(e) => setLoader(e.target.value as 'all' | 'fabric' | 'quilt' | 'forge' | 'neoforge')}
               className="nx-input rounded-xl px-3 py-2 text-sm"
             >
               <option value="all">All loaders</option>
               <option value="fabric">Fabric</option>
               <option value="quilt">Quilt</option>
               <option value="forge">Forge</option>
+              <option value="neoforge">NeoForge</option>
             </select>
           )}
 
@@ -494,6 +563,17 @@ export function ModsView({
                             {vers.slice(0, 5).map((v) => {
                               const primaryFile = v.files.find((f) => f.primary) ?? v.files[0];
                               if (!primaryFile) return null;
+                              const deps = v.dependencies ?? [];
+                              const reqCount = deps.filter((d) => d.dependency_type === 'required').length;
+                              const optCount = deps.filter((d) => d.dependency_type === 'optional').length;
+                              const incCount = deps.filter((d) => d.dependency_type === 'incompatible').length;
+                              const loaderMatch =
+                                projectType !== 'mod' ||
+                                loader === 'all' ||
+                                v.loaders.some((l) => l.toLowerCase() === loader.toLowerCase());
+                              const mcMatch =
+                                !mcVersion.trim() || v.game_versions.includes(mcVersion.trim());
+                              const compatible = loaderMatch && mcMatch;
                               return (
                                 <div
                                   key={v.id}
@@ -507,6 +587,24 @@ export function ModsView({
                                       MC {v.game_versions.slice(0, 3).join(', ')} ·{' '}
                                       {v.loaders.join(', ')} · {formatBytes(primaryFile.size)}
                                     </p>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[10px]">
+                                      <span className={compatible ? 'text-emerald-400' : 'text-amber-300'}>
+                                        {compatible
+                                          ? 'Compatible'
+                                          : !loaderMatch
+                                            ? `Loader mismatch (want ${loader})`
+                                            : `MC mismatch (want ${mcVersion.trim()})`}
+                                      </span>
+                                      {reqCount > 0 && (
+                                        <span className="text-purple-300">{reqCount} required dep(s)</span>
+                                      )}
+                                      {optCount > 0 && (
+                                        <span className="text-sky-300">{optCount} optional</span>
+                                      )}
+                                      {incCount > 0 && (
+                                        <span className="text-rose-300">{incCount} incompatible</span>
+                                      )}
+                                    </div>
                                   </div>
                                   <div className="flex shrink-0 items-center gap-2">
                                     <button

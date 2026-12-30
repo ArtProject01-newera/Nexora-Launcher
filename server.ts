@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
@@ -56,6 +57,8 @@ function collectFilesRecursively(dir: string, base: string, out: string[] = []):
 }
 
 function inferLanguage(relPath: string): string {
+  if (relPath.endsWith('.kt') || relPath.endsWith('.kts')) return 'kotlin';
+  if (relPath.endsWith('.toml')) return 'toml';
   if (relPath.endsWith('.java')) return 'java';
   if (relPath.endsWith('.xml')) return 'xml';
   if (relPath.endsWith('.gradle')) return 'gradle';
@@ -70,9 +73,16 @@ function inferLanguage(relPath: string): string {
 function inferCategory(relPath: string): string {
   if (relPath.includes('.github/workflows')) return 'CI / GitHub Actions';
   if (relPath.includes('/cpp/') || relPath.includes('/scripts/')) return 'Native & Scripts';
+  if (relPath.endsWith('.kt')) return 'Kotlin / Compose';
   if (relPath.endsWith('.java')) return 'Java Source';
   if (relPath.includes('/res/')) return 'Android XML';
-  if (relPath.endsWith('.gradle') || relPath.endsWith('.properties') || relPath.endsWith('.pro')) {
+  if (
+    relPath.endsWith('.gradle') ||
+    relPath.endsWith('.kts') ||
+    relPath.endsWith('.toml') ||
+    relPath.endsWith('.properties') ||
+    relPath.endsWith('.pro')
+  ) {
     return 'Gradle & Build';
   }
   if (relPath.endsWith('AndroidManifest.xml')) return 'Manifest';
@@ -219,12 +229,12 @@ async function startServer() {
     const projectType = typeof req.query.type === 'string' ? req.query.type : 'mod';
     const mc = typeof req.query.mc === 'string' ? req.query.mc.replace(/[^a-zA-Z0-9._-]/g, '') : '';
     const loader = typeof req.query.loader === 'string' ? req.query.loader.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-    const allowedTypes = new Set(['mod', 'resourcepack', 'shader']);
+    const allowedTypes = new Set(['mod', 'modpack', 'resourcepack', 'shader']);
     const safeType = allowedTypes.has(projectType) ? projectType : 'mod';
 
     const facets: string[][] = [[`project_type:${safeType}`]];
     if (mc) facets.push([`versions:${mc}`]);
-    if (safeType === 'mod' && loader && loader !== 'all') {
+    if ((safeType === 'mod' || safeType === 'modpack') && loader && loader !== 'all') {
       facets.push([`categories:${loader}`]);
     }
 
@@ -643,6 +653,381 @@ async function startServer() {
   app.post('/api/components/validate', (_req, res) => {
     const info = getAutoDetectedSystemInfo();
     res.json(inspectComponentsForAbi(info.apkBuildAbi));
+  });
+
+  // =========================================================================
+  // Official Microsoft OAuth 2.0 Device Code -> Xbox Live -> XSTS -> MC Auth
+  // - Never asks for or stores passwords.
+  // - Access/refresh tokens stay exclusively in server memory (never sent to
+  //   the browser or persisted in localStorage).
+  // - Never creates fake accounts or fake Microsoft profiles.
+  // =========================================================================
+  const MS_DEVICE_CODE_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode';
+  const MS_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
+  const XBL_AUTH_URL = 'https://user.auth.xboxlive.com/user/authenticate';
+  const XSTS_AUTH_URL = 'https://xsts.auth.xboxlive.com/xsts/authorize';
+  const MC_LOGIN_URL = 'https://api.minecraftservices.com/authentication/login_with_xbox';
+  const MC_ENTITLEMENTS_URL = 'https://api.minecraftservices.com/entitlements/mcstore';
+  const MC_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile';
+  const MS_SCOPE = 'XboxLive.signin offline_access';
+
+  interface ServerMcSession {
+    sessionId: string;
+    uuid: string;
+    username: string;
+    skinUrl: string | null;
+    ownsGame: boolean;
+    refreshToken: string;
+    expiresAtMs: number;
+  }
+
+  const activeMsSessions = new Map<string, ServerMcSession>();
+
+  const formatUuid = (raw: string): string => {
+    const clean = raw.replace(/-/g, '').trim();
+    if (clean.length !== 32) return raw;
+    return `${clean.slice(0, 8)}-${clean.slice(8, 12)}-${clean.slice(12, 16)}-${clean.slice(16, 20)}-${clean.slice(20)}`;
+  };
+
+  const mapXboxError = (xErr?: number): string => {
+    switch (xErr) {
+      case 2148916233:
+        return 'This Microsoft account does not have an Xbox profile yet. Sign in at xbox.com once to create one.';
+      case 2148916235:
+        return 'Xbox Live is not available in your country or region.';
+      case 2148916236:
+      case 2148916237:
+        return 'Adult verification is required on this Xbox account.';
+      case 2148916238:
+        return 'This is a child account and must be added to a Microsoft family group by an adult.';
+      default:
+        return 'Xbox Live authorization failed.';
+    }
+  };
+
+  const exchangeMsTokensForMcProfile = async (
+    msAccessToken: string,
+    msRefreshToken: string
+  ): Promise<ServerMcSession> => {
+    // 1. Xbox Live Authenticate
+    const xblRes = await fetch(XBL_AUTH_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        Properties: {
+          AuthMethod: 'RPS',
+          SiteName: 'user.auth.xboxlive.com',
+          RpsTicket: `d=${msAccessToken}`,
+        },
+        RelyingParty: 'http://auth.xboxlive.com',
+        TokenType: 'JWT',
+      }),
+    });
+    if (!xblRes.ok) {
+      throw new Error(`Xbox Live authentication failed (HTTP ${xblRes.status}).`);
+    }
+    const xblJson = (await xblRes.json()) as {
+      Token?: string;
+      DisplayClaims?: { xui?: Array<{ uhs?: string }> };
+    };
+    const xblToken = xblJson.Token;
+    const uhs = xblJson.DisplayClaims?.xui?.[0]?.uhs;
+    if (!xblToken || !uhs) {
+      throw new Error('Xbox Live response did not include required token claims.');
+    }
+
+    // 2. XSTS Authorize
+    const xstsRes = await fetch(XSTS_AUTH_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        Properties: {
+          SandboxId: 'RETAIL',
+          UserTokens: [xblToken],
+        },
+        RelyingParty: 'rp://api.minecraftservices.com/',
+        TokenType: 'JWT',
+      }),
+    });
+    const xstsJson = (await xstsRes.json().catch(() => ({}))) as {
+      Token?: string;
+      XErr?: number;
+      DisplayClaims?: { xui?: Array<{ uhs?: string }> };
+    };
+    if (!xstsRes.ok || !xstsJson.Token) {
+      throw new Error(mapXboxError(xstsJson.XErr));
+    }
+    const xstsUhs = xstsJson.DisplayClaims?.xui?.[0]?.uhs || uhs;
+
+    // 3. Minecraft Services Login with Xbox
+    const mcLoginRes = await fetch(MC_LOGIN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        identityToken: `XBL3.0 x=${xstsUhs};${xstsJson.Token}`,
+      }),
+    });
+    if (!mcLoginRes.ok) {
+      throw new Error(`Minecraft Services login failed (HTTP ${mcLoginRes.status}).`);
+    }
+    const mcLoginJson = (await mcLoginRes.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    const mcAccessToken = mcLoginJson.access_token;
+    if (!mcAccessToken) {
+      throw new Error('Minecraft Services did not issue an access token.');
+    }
+
+    // 4. Verify Ownership / Entitlements
+    const entRes = await fetch(MC_ENTITLEMENTS_URL, {
+      headers: { Authorization: `Bearer ${mcAccessToken}` },
+    });
+    if (!entRes.ok) {
+      throw new Error(`Failed to verify Minecraft ownership (HTTP ${entRes.status}).`);
+    }
+    const entJson = (await entRes.json()) as {
+      items?: Array<{ name?: string }>;
+    };
+    const items = Array.isArray(entJson.items) ? entJson.items : [];
+    const ownsGame = items.some(
+      (i) => i.name === 'product_minecraft' || i.name === 'game_minecraft'
+    );
+    if (!ownsGame) {
+      throw new Error('This Microsoft account does not own Minecraft: Java Edition.');
+    }
+
+    // 5. Fetch Minecraft Profile & UUID
+    const profileRes = await fetch(MC_PROFILE_URL, {
+      headers: { Authorization: `Bearer ${mcAccessToken}` },
+    });
+    if (!profileRes.ok) {
+      throw new Error(`Failed to load Minecraft profile (HTTP ${profileRes.status}).`);
+    }
+    const profileJson = (await profileRes.json()) as {
+      id?: string;
+      name?: string;
+      skins?: Array<{ state?: string; url?: string }>;
+    };
+    if (!profileJson.id || !profileJson.name) {
+      throw new Error('Minecraft profile response is incomplete.');
+    }
+    const activeSkin = profileJson.skins?.find((s) => s.state === 'ACTIVE')?.url ?? null;
+    const safeSkinUrl =
+      activeSkin && activeSkin.startsWith('https://') ? activeSkin : null;
+    const sessionId = crypto.randomBytes(24).toString('hex');
+    const expiresInSec = Math.max(300, Number(mcLoginJson.expires_in) || 86400);
+
+    const session: ServerMcSession = {
+      sessionId,
+      uuid: formatUuid(profileJson.id),
+      username: profileJson.name,
+      skinUrl: safeSkinUrl,
+      ownsGame: true,
+      refreshToken: msRefreshToken,
+      expiresAtMs: Date.now() + expiresInSec * 1000,
+    };
+    activeMsSessions.set(sessionId, session);
+    return session;
+  };
+
+  app.get('/api/auth/microsoft/status', (_req, res) => {
+    const clientId = (process.env.MICROSOFT_CLIENT_ID || '').trim();
+    res.json({
+      configured: Boolean(clientId),
+      mode: 'device_code',
+      storage: 'server_memory_only',
+      note: clientId
+        ? 'Official Microsoft OAuth 2.0 Device Code is configured.'
+        : 'MICROSOFT_CLIENT_ID is not set in server environment. Native Android uses BuildConfig.MICROSOFT_CLIENT_ID with Android Keystore.',
+    });
+  });
+
+  app.post('/api/auth/microsoft/device-code', async (_req, res) => {
+    const clientId = (process.env.MICROSOFT_CLIENT_ID || '').trim();
+    if (!clientId) {
+      return res.status(503).json({
+        configured: false,
+        error:
+          'MICROSOFT_CLIENT_ID is not configured on this server. Add your Azure App Registration Client ID in server secrets to enable official Microsoft sign-in.',
+      });
+    }
+    try {
+      const body = new URLSearchParams({
+        client_id: clientId,
+        scope: MS_SCOPE,
+      });
+      const msRes = await fetch(MS_DEVICE_CODE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+      const payload = (await msRes.json().catch(() => ({}))) as {
+        user_code?: string;
+        device_code?: string;
+        verification_uri?: string;
+        expires_in?: number;
+        interval?: number;
+        message?: string;
+        error_description?: string;
+      };
+      if (!msRes.ok || !payload.device_code || !payload.user_code || !payload.verification_uri) {
+        return res.status(502).json({
+          error: payload.error_description || 'Failed to start Microsoft Device Code sign-in.',
+        });
+      }
+      if (!payload.verification_uri.startsWith('https://')) {
+        return res.status(502).json({ error: 'Invalid verification URL returned by Microsoft.' });
+      }
+      res.json({
+        userCode: payload.user_code,
+        deviceCode: payload.device_code,
+        verificationUri: payload.verification_uri,
+        expiresIn: Number(payload.expires_in) || 900,
+        interval: Math.max(3, Number(payload.interval) || 5),
+        message: payload.message || '',
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Network error starting Microsoft sign-in.',
+      });
+    }
+  });
+
+  app.post('/api/auth/microsoft/poll', async (req, res) => {
+    const clientId = (process.env.MICROSOFT_CLIENT_ID || '').trim();
+    if (!clientId) {
+      return res.status(503).json({ error: 'MICROSOFT_CLIENT_ID is not configured.' });
+    }
+    const rawCode = req.body?.deviceCode;
+    if (typeof rawCode !== 'string' || rawCode.trim().length < 8 || rawCode.length > 2048) {
+      return res.status(400).json({ error: 'Invalid deviceCode.' });
+    }
+    try {
+      const body = new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        client_id: clientId,
+        device_code: rawCode.trim(),
+      });
+      const tokenRes = await fetch(MS_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenRes.ok) {
+        const errCode = tokenJson.error || 'auth_failed';
+        if (errCode === 'authorization_pending') {
+          return res.json({ status: 'pending' });
+        }
+        if (errCode === 'slow_down') {
+          return res.json({ status: 'slow_down' });
+        }
+        if (errCode === 'authorization_declined') {
+          return res.status(400).json({ status: 'declined', error: 'Sign-in was canceled or declined.' });
+        }
+        if (errCode === 'expired_token') {
+          return res.status(400).json({ status: 'expired', error: 'Device code expired. Please try again.' });
+        }
+        return res.status(400).json({
+          status: 'error',
+          error: tokenJson.error_description || 'Microsoft authentication failed.',
+        });
+      }
+      if (!tokenJson.access_token || !tokenJson.refresh_token) {
+        return res.status(502).json({ error: 'Microsoft token response was incomplete.' });
+      }
+      const session = await exchangeMsTokensForMcProfile(
+        tokenJson.access_token,
+        tokenJson.refresh_token
+      );
+      return res.json({
+        status: 'authenticated',
+        profile: {
+          sessionId: session.sessionId,
+          uuid: session.uuid,
+          username: session.username,
+          skinUrl: session.skinUrl,
+          ownsGame: session.ownsGame,
+          expiresAt: new Date(session.expiresAtMs).toISOString(),
+        },
+      });
+    } catch (err) {
+      return res.status(502).json({
+        status: 'error',
+        error: err instanceof Error ? err.message : 'Failed to complete Microsoft authentication.',
+      });
+    }
+  });
+
+  app.post('/api/auth/microsoft/refresh', async (req, res) => {
+    const clientId = (process.env.MICROSOFT_CLIENT_ID || '').trim();
+    const sessionId = req.body?.sessionId;
+    if (typeof sessionId !== 'string' || !/^[a-f0-9]{48}$/.test(sessionId)) {
+      return res.status(400).json({ status: 'reauth_required', error: 'Session expired. Please sign in again.' });
+    }
+    const existing = activeMsSessions.get(sessionId);
+    if (!existing) {
+      return res.status(401).json({ status: 'reauth_required', error: 'Session expired. Please sign in again.' });
+    }
+    if (!clientId) {
+      return res.status(503).json({ status: 'reauth_required', error: 'MICROSOFT_CLIENT_ID is not configured.' });
+    }
+    try {
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: existing.refreshToken,
+        scope: MS_SCOPE,
+      });
+      const tokenRes = await fetch(MS_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+      };
+      if (!tokenRes.ok || !tokenJson.access_token) {
+        activeMsSessions.delete(sessionId);
+        return res.status(401).json({ status: 'reauth_required', error: 'Microsoft session expired. Re-authenticate to continue.' });
+      }
+      activeMsSessions.delete(sessionId);
+      const refreshed = await exchangeMsTokensForMcProfile(
+        tokenJson.access_token,
+        tokenJson.refresh_token || existing.refreshToken
+      );
+      return res.json({
+        status: 'authenticated',
+        profile: {
+          sessionId: refreshed.sessionId,
+          uuid: refreshed.uuid,
+          username: refreshed.username,
+          skinUrl: refreshed.skinUrl,
+          ownsGame: refreshed.ownsGame,
+          expiresAt: new Date(refreshed.expiresAtMs).toISOString(),
+        },
+      });
+    } catch (err) {
+      return res.status(502).json({
+        status: 'error',
+        error: err instanceof Error ? err.message : 'Network error refreshing Microsoft session.',
+      });
+    }
+  });
+
+  app.post('/api/auth/microsoft/logout', (req, res) => {
+    const sessionId = req.body?.sessionId;
+    if (typeof sessionId === 'string' && /^[a-f0-9]{48}$/.test(sessionId)) {
+      activeMsSessions.delete(sessionId);
+    }
+    res.json({ ok: true });
   });
 
   // Mount Vite middleware in dev or static dist in prod

@@ -6,20 +6,18 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   Download,
   FolderOpen,
+  Gamepad2,
   Home,
-  Info,
   Layers,
   Loader2,
   Menu,
-  Package,
+  PackagePlus,
   PanelLeftOpen,
   Puzzle,
   Search,
   Settings,
-  Sparkles,
   Sun,
   User,
   Wifi,
@@ -27,20 +25,23 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
-import { InstallerView } from './components/InstallerView';
 import { VersionsView } from './components/VersionsView';
-import { AccountsView } from './components/AccountsView';
+import { AccountsView, type ActiveAccountRef } from './components/AccountsView';
 import { ModsView } from './components/ModsView';
 import { DownloadsView } from './components/DownloadsView';
-import { ControlsConfigView } from './components/ControlsConfigView';
+import { ControlsHubView } from './components/ControlsHubView';
+import { SettingsHubView } from './components/SettingsHubView';
 import { SourceBrowserView } from './components/SourceBrowserView';
-import { AuditView } from './components/AuditView';
+import { FirstTimeSetupWizard } from './components/FirstTimeSetupWizard';
+import { WelcomeAccountScreen } from './components/WelcomeAccountScreen';
 import type {
   ActivityEvent,
   ComponentStatusResponse,
   DownloadQueueItem,
   InstalledContentItem,
   LaunchConfigModel,
+  LoaderId,
+  MicrosoftAccountProfile,
   MojangManifest,
   NavTabId,
   OfflineProfile,
@@ -52,6 +53,7 @@ import type {
 import { generateOfflineUuid, validateMinecraftUsername } from './utils/offlineUuid';
 import {
   DEFAULT_CONFIG,
+  DEFAULT_LAYOUT_CONFIG,
   STORAGE_KEYS,
   nowTimeLabel,
   readStorage,
@@ -59,34 +61,39 @@ import {
   writeStorage,
 } from './utils/storage';
 
-const NAV_ITEMS: Array<{ id: NavTabId; label: string; icon: typeof Home }> = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'installer', label: 'Installer', icon: Package },
-  { id: 'versions', label: 'Versions', icon: Layers },
+const NAV_ITEMS: Array<{ id: NavTabId; label: string; icon: typeof Home; mobilePrimary?: boolean }> = [
+  { id: 'home', label: 'Home', icon: Home, mobilePrimary: true },
+  { id: 'versions', label: 'Versions', icon: Layers, mobilePrimary: true },
   { id: 'accounts', label: 'Accounts', icon: User },
-  { id: 'mods', label: 'Mods', icon: Puzzle },
+  { id: 'mods', label: 'Mods', icon: Puzzle, mobilePrimary: true },
+  { id: 'modpacks', label: 'Modpacks', icon: PackagePlus },
   { id: 'resourcepacks', label: 'Resource Packs', icon: Boxes },
   { id: 'shaders', label: 'Shaders', icon: Sun },
+  { id: 'controls', label: 'Controls', icon: Gamepad2, mobilePrimary: true },
   { id: 'downloads', label: 'Downloads', icon: Download },
-  { id: 'settings', label: 'Settings', icon: Settings },
-  { id: 'files', label: 'Files', icon: FolderOpen },
-  { id: 'about', label: 'About', icon: Info },
+  { id: 'files', label: 'File Manager', icon: FolderOpen },
+  { id: 'settings', label: 'Settings', icon: Settings, mobilePrimary: true },
 ];
+
+const VALID_TABS = new Set<NavTabId>(NAV_ITEMS.map((i) => i.id));
 
 export default function App() {
   const [config, setConfig] = useState<LaunchConfigModel>(() => {
     const saved = readStorage<Record<string, unknown>>(STORAGE_KEYS.config, {});
     const { targetAbi: _legacyAbi, ...cleanSaved } = saved;
     void _legacyAbi;
+    const rawStartup = (cleanSaved as Partial<LaunchConfigModel>).startupTab;
+    const safeStartup: NavTabId = rawStartup && VALID_TABS.has(rawStartup) ? rawStartup : 'home';
     return {
       ...DEFAULT_CONFIG,
       ...(cleanSaved as Partial<LaunchConfigModel>),
+      startupTab: safeStartup,
     };
   });
 
   const [systemInfo, setSystemInfo] = useState<SystemDeviceInfo | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTabId>('installer');
-  const [loaderPreset, setLoaderPreset] = useState<'all' | 'fabric' | 'quilt' | 'forge'>('fabric');
+  const [activeTab, setActiveTab] = useState<NavTabId>('home');
+  const [loaderPreset, setLoaderPreset] = useState<'all' | 'fabric' | 'quilt' | 'forge' | 'neoforge'>('fabric');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [manifest, setManifest] = useState<MojangManifest | null>(null);
@@ -118,16 +125,36 @@ export default function App() {
     readStorage<ActivityEvent[]>(STORAGE_KEYS.activity, [])
   );
 
+  const [microsoftProfiles, setMicrosoftProfiles] = useState<MicrosoftAccountProfile[]>(() => {
+    const saved = readStorage<MicrosoftAccountProfile[]>(STORAGE_KEYS.microsoftProfiles, []);
+    if (!Array.isArray(saved)) return [];
+    // Never trust or load session tokens from localStorage; require re-auth after reload.
+    return saved.map(({ sessionId: _drop, ...pub }) => {
+      void _drop;
+      return {
+        ...pub,
+        mode: 'microsoft',
+        authState: 'reauth_required',
+      };
+    });
+  });
   const [offlineProfiles, setOfflineProfiles] = useState<OfflineProfile[]>(() =>
     readStorage<OfflineProfile[]>(STORAGE_KEYS.offlineProfiles, [])
   );
-  const [activeOfflineId, setActiveOfflineId] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEYS.activeOffline);
-    } catch {
-      return null;
+  const [activeAccountRef, setActiveAccountRef] = useState<ActiveAccountRef | null>(() => {
+    const savedRef = readStorage<ActiveAccountRef | null>(STORAGE_KEYS.activeAccountRef, null);
+    if (savedRef && (savedRef.mode === 'microsoft' || savedRef.mode === 'offline') && savedRef.id) {
+      return savedRef;
     }
+    try {
+      const legacyId = window.localStorage.getItem(STORAGE_KEYS.activeOffline);
+      if (legacyId) return { mode: 'offline', id: legacyId };
+    } catch {
+      // Ignore storage read errors
+    }
+    return null;
   });
+  const [launchNotice, setLaunchNotice] = useState<string | null>(null);
 
   const [launchModalOpen, setLaunchModalOpen] = useState(false);
   const [launchStage, setLaunchStage] = useState<number>(0);
@@ -144,13 +171,41 @@ export default function App() {
   const notifRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync appearance tokens to :root
+  // Sync Glassmorphism, appearance, and layout customization tokens to :root
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.accent = config.accentPreset;
     root.dataset.density = config.uiDensity;
     root.dataset.motion = config.reducedMotion ? 'reduced' : 'normal';
-  }, [config.accentPreset, config.uiDensity, config.reducedMotion]);
+    root.dataset.glassTheme = config.glassTheme ?? 'aurora';
+    root.dataset.blur = config.enableGlassBlur === false ? 'off' : 'on';
+    root.dataset.spacing = config.panelSpacing ?? 'normal';
+    root.dataset.padding = config.panelPadding ?? 'normal';
+    const blurPx = config.enableGlassBlur === false ? 0 : Math.max(0, Math.min(36, config.glassBlurPx ?? 22));
+    const alpha = Math.max(0.04, Math.min(0.24, (config.glassOpacityPct ?? 9) / 100));
+    const compScale = Math.max(0.85, Math.min(1.15, config.componentScale ?? 1));
+    const icScale = Math.max(0.85, Math.min(1.25, config.iconScale ?? 1));
+    const txtScale = Math.max(0.9, Math.min(1.15, config.textScale ?? 1));
+    root.style.setProperty('--nx-glass-blur', `${blurPx}px`);
+    root.style.setProperty('--nx-glass-alpha', alpha.toFixed(3));
+    root.style.setProperty('--nx-glass-alpha-strong', Math.min(0.3, alpha + 0.045).toFixed(3));
+    root.style.setProperty('--nx-component-scale', compScale.toFixed(2));
+    root.style.setProperty('--nx-icon-scale', icScale.toFixed(2));
+    root.style.setProperty('--nx-text-scale', txtScale.toFixed(2));
+  }, [
+    config.accentPreset,
+    config.uiDensity,
+    config.reducedMotion,
+    config.glassTheme,
+    config.glassBlurPx,
+    config.glassOpacityPct,
+    config.enableGlassBlur,
+    config.panelSpacing,
+    config.panelPadding,
+    config.componentScale,
+    config.iconScale,
+    config.textScale,
+  ]);
 
   // Persist user state
   useEffect(() => {
@@ -158,20 +213,38 @@ export default function App() {
   }, [config]);
 
   useEffect(() => {
+    // Strip opaque sessionId handles before persisting public profile metadata to localStorage.
+    const sanitized = microsoftProfiles.map(({ sessionId: _drop, ...pub }) => {
+      void _drop;
+      return pub;
+    });
+    writeStorage(STORAGE_KEYS.microsoftProfiles, sanitized);
+  }, [microsoftProfiles]);
+
+  useEffect(() => {
     writeStorage(STORAGE_KEYS.offlineProfiles, offlineProfiles);
   }, [offlineProfiles]);
 
   useEffect(() => {
+    if (activeAccountRef) {
+      writeStorage(STORAGE_KEYS.activeAccountRef, activeAccountRef);
+    } else {
+      try {
+        window.localStorage.removeItem(STORAGE_KEYS.activeAccountRef);
+      } catch {
+        // Ignore storage error
+      }
+    }
     try {
-      if (activeOfflineId) {
-        window.localStorage.setItem(STORAGE_KEYS.activeOffline, activeOfflineId);
+      if (activeAccountRef?.mode === 'offline') {
+        window.localStorage.setItem(STORAGE_KEYS.activeOffline, activeAccountRef.id);
       } else {
         window.localStorage.removeItem(STORAGE_KEYS.activeOffline);
       }
     } catch {
       // Ignore quota error
     }
-  }, [activeOfflineId]);
+  }, [activeAccountRef]);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.downloads, downloads);
@@ -210,7 +283,7 @@ export default function App() {
         timestamp: nowTimeLabel(),
         tone,
       };
-      setActivity((prev) => [entry, ...prev.slice(0, 29)]);
+      setActivity((prev) => [entry, ...prev.slice(0, 39)]);
     },
     []
   );
@@ -218,7 +291,7 @@ export default function App() {
   // Brief splash on load if enabled
   useEffect(() => {
     if (!showSplash) return;
-    const t = window.setTimeout(() => setShowSplash(false), 620);
+    const t = window.setTimeout(() => setShowSplash(false), 540);
     return () => window.clearTimeout(t);
   }, [showSplash]);
 
@@ -299,12 +372,7 @@ export default function App() {
 
       if (!initialRouteDecidedRef.current) {
         initialRouteDecidedRef.current = true;
-        if (validAgainstRecord) {
-          setActiveTab(config.startupTab || 'home');
-        } else {
-          // Do NOT open Home directly when components are incomplete or corrupted
-          setActiveTab('installer');
-        }
+        setActiveTab(config.startupTab || 'home');
       }
 
       if (validAgainstRecord && saved) {
@@ -334,7 +402,7 @@ export default function App() {
     }
   }, [applyComponentInspection]);
 
-  const validateComponents = useCallback(async () => {
+  const validateComponents = useCallback(async (): Promise<ComponentStatusResponse | null> => {
     setComponentLoading(true);
     setComponentError(null);
     try {
@@ -353,47 +421,72 @@ export default function App() {
         `${payload.mandatoryValid ?? 0}/${payload.mandatoryTotal ?? 0} mandatory verified on disk`,
         payload.allMandatoryInstalled ? 'success' : 'info'
       );
+      return payload;
     } catch (err) {
       setComponentError(err instanceof Error ? err.message : String(err));
+      return null;
     } finally {
       setComponentLoading(false);
     }
   }, [applyComponentInspection, pushActivity]);
 
-  const handleStartNexora = useCallback(() => {
-    if (!componentStatus?.allMandatoryInstalled) {
-      return;
-    }
-    const nowIso = new Date().toISOString();
-    const recordComponents: PersistedSetupRecord['components'] = {};
-    for (const c of componentStatus.components) {
-      if (c.supportedOnAbi && c.installed) {
-        recordComponents[c.id] = {
-          version: c.version ?? '',
-          abi: componentStatus.abi,
-          sha256: c.sha256,
-        };
+  const handleCompleteSetup = useCallback(
+    (mode: 'verified' | 'preview') => {
+      const status = componentStatus;
+      const nowIso = new Date().toISOString();
+      const recordComponents: PersistedSetupRecord['components'] = {};
+      if (status) {
+        for (const c of status.components) {
+          if (c.supportedOnAbi && c.installed) {
+            recordComponents[c.id] = {
+              version: c.version ?? '',
+              abi: status.abi,
+              sha256: c.sha256,
+            };
+          }
+        }
       }
+      const targetAbi = status?.abi ?? detectedAbi;
+      const record: PersistedSetupRecord = {
+        setupCompleted: true,
+        manifestSchemaVersion: status?.manifestSchemaVersion ?? 2,
+        manifestUpdatedAt: status?.manifestUpdatedAt ?? '',
+        targetAbi,
+        installDir: status?.installDir ?? `.nexora-runtime/${targetAbi}/`,
+        completedAt: nowIso,
+        lastVerifiedAt: nowIso,
+        components: recordComponents,
+      };
+      setSetupRecord(record);
+      writeStorage(STORAGE_KEYS.setupState, record);
+      pushActivity(
+        'installer',
+        mode === 'verified' ? 'First-Time Setup completed' : 'First-Time Setup completed (Preview)',
+        mode === 'verified'
+          ? `Verified ${Object.keys(recordComponents).length} components for ${targetAbi}`
+          : `Auto-hidden on future launches · ${Object.keys(recordComponents).length} installed on disk`,
+        mode === 'verified' ? 'success' : 'info'
+      );
+      setActiveTab('home');
+    },
+    [componentStatus, detectedAbi, pushActivity]
+  );
+
+  const handleResetSetup = useCallback(() => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.setupState);
+    } catch {
+      // Ignore storage removal errors
     }
-    const record: PersistedSetupRecord = {
-      setupCompleted: true,
-      manifestSchemaVersion: componentStatus.manifestSchemaVersion ?? 2,
-      manifestUpdatedAt: componentStatus.manifestUpdatedAt ?? '',
-      targetAbi: componentStatus.abi,
-      installDir: componentStatus.installDir ?? `.nexora-runtime/${componentStatus.abi}/`,
-      completedAt: nowIso,
-      lastVerifiedAt: nowIso,
-      components: recordComponents,
-    };
-    setSetupRecord(record);
+    setSetupRecord(null);
+    setActiveTab('home');
     pushActivity(
       'installer',
-      'First-Time Setup completed',
-      `Verified ${Object.keys(recordComponents).length} components for ${componentStatus.abi}`,
-      'success'
+      'Reset First-Time Setup',
+      'Onboarding wizard re-enabled for next launch',
+      'warning'
     );
-    setActiveTab('home');
-  }, [componentStatus, pushActivity]);
+  }, [pushActivity]);
 
   useEffect(() => {
     if (config.checkManifestOnBoot) {
@@ -457,12 +550,15 @@ export default function App() {
     pushActivity('file', 'Exported Android source ZIP', `${projectFiles.length} project files bundled`, 'success');
   }, [projectFiles.length, pushActivity]);
 
-  const navigateTo = useCallback((tab: NavTabId, preset?: 'fabric' | 'forge' | 'quilt') => {
-    if (preset) setLoaderPreset(preset);
-    setActiveTab(tab);
-    setMobileMenuOpen(false);
-    setNotifOpen(false);
-  }, []);
+  const navigateTo = useCallback(
+    (tab: NavTabId, preset?: 'fabric' | 'forge' | 'quilt' | 'neoforge') => {
+      if (preset) setLoaderPreset(preset);
+      setActiveTab(tab);
+      setMobileMenuOpen(false);
+      setNotifOpen(false);
+    },
+    []
+  );
 
   const handleSelectVersion = useCallback(
     (id: string) => {
@@ -477,11 +573,88 @@ export default function App() {
     [pushActivity]
   );
 
+  const isMsProfileValid = useCallback((p: MicrosoftAccountProfile): boolean => {
+    if (p.authState !== 'authenticated' || !p.sessionId || !p.ownsGame) return false;
+    if (p.expiresAt && new Date(p.expiresAt).getTime() <= Date.now()) return false;
+    return true;
+  }, []);
+
+  const handleOpenLaunch = useCallback(() => {
+    if (!activeAccountRef) {
+      setLaunchNotice('Select or add a Minecraft account before launching.');
+      setActiveTab('accounts');
+      return;
+    }
+    if (activeAccountRef.mode === 'microsoft') {
+      const ms = microsoftProfiles.find((p) => p.id === activeAccountRef.id);
+      if (!ms) {
+        setActiveAccountRef(null);
+        setLaunchNotice('Selected Microsoft account was not found. Please select or add an account.');
+        setActiveTab('accounts');
+        return;
+      }
+      if (!isMsProfileValid(ms)) {
+        const expiredByTime = Boolean(ms.expiresAt && new Date(ms.expiresAt).getTime() <= Date.now());
+        setMicrosoftProfiles((prev) =>
+          prev.map((p) =>
+            p.id === ms.id ? { ...p, authState: expiredByTime ? 'expired' : 'reauth_required' } : p
+          )
+        );
+        setLaunchNotice(
+          `Microsoft session for ${ms.username} ${expiredByTime ? 'has expired' : 'requires re-authentication'}. Re-authenticate to continue launching.`
+        );
+        setActiveTab('accounts');
+        return;
+      }
+    } else {
+      const off = offlineProfiles.find((p) => p.id === activeAccountRef.id);
+      if (!off) {
+        setActiveAccountRef(null);
+        setLaunchNotice('Selected offline profile was not found. Please select or add an account.');
+        setActiveTab('accounts');
+        return;
+      }
+    }
+
+    setLaunchNotice(null);
+    const version = selectedVersionId || config.versionId || manifest?.latest.release || '1.21.4';
+    const stamp = new Date().toISOString();
+    setConfig((prev) => ({
+      ...prev,
+      lastPlayedVersionId: version,
+      lastPlayedAt: stamp,
+    }));
+    setSavedProfiles((prev) =>
+      prev.map((p) => (p.versionId === version ? { ...p, lastPlayedAt: stamp } : p))
+    );
+    setLaunchModalOpen(true);
+  }, [
+    activeAccountRef,
+    microsoftProfiles,
+    offlineProfiles,
+    isMsProfileValid,
+    selectedVersionId,
+    config.versionId,
+    manifest,
+  ]);
+
   const handleQueueDownload = useCallback(
     (item: DownloadQueueItem) => {
-      setDownloads((prev) => [item, ...prev.slice(0, 49)]);
+      const key = item.dedupeKey || `${item.kind}:${item.url || item.title}`;
+      setDownloads((prev) => {
+        const duplicateActive = prev.some(
+          (d) =>
+            (d.status === 'queued' || d.status === 'paused') &&
+            (d.dedupeKey || `${d.kind}:${d.url || d.title}`) === key
+        );
+        if (duplicateActive) {
+          pushActivity('installer', `Skipped duplicate download`, item.title, 'warning');
+          return prev;
+        }
+        return [{ ...item, dedupeKey: key }, ...prev.slice(0, 59)];
+      });
       pushActivity(
-        item.kind === 'component' ? 'installer' : item.kind === 'loader' ? 'version' : item.kind,
+        item.kind === 'component' ? 'installer' : item.kind === 'loader' ? 'version' : item.kind === 'modpack' ? 'mod' : item.kind,
         `Queued ${item.title}`,
         item.subtitle,
         item.status === 'exported' ? 'success' : 'info'
@@ -507,11 +680,60 @@ export default function App() {
   const handleSaveVersionProfile = useCallback(
     (profile: SavedVersionProfile) => {
       setSavedProfiles((prev) => {
-        const exists = prev.some((p) => p.versionId === profile.versionId && p.loader === profile.loader);
-        if (exists) return prev;
+        if (prev.some((p) => p.id === profile.id)) return prev;
         return [profile, ...prev];
       });
-      pushActivity('version', `Saved profile ${profile.name}`, `${profile.loader} · Java ${profile.javaMajor}`, 'success');
+      pushActivity('version', `Created instance ${profile.name}`, `${profile.loader} · Java ${profile.javaMajor}`, 'success');
+    },
+    [pushActivity]
+  );
+
+  const handleUpdateVersionProfile = useCallback(
+    (id: string, patch: Partial<SavedVersionProfile>) => {
+      setSavedProfiles((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+      pushActivity('version', 'Updated instance configuration', id, 'info');
+    },
+    [pushActivity]
+  );
+
+  const handleDuplicateVersionProfile = useCallback(
+    (id: string) => {
+      setSavedProfiles((prev) => {
+        const source = prev.find((p) => p.id === id);
+        if (!source) return prev;
+        const copyId = `inst_${source.versionId}_${Date.now().toString(36)}`;
+        const copy: SavedVersionProfile = {
+          ...source,
+          id: copyId,
+          name: `${source.name} (Copy)`,
+          playtimeMinutes: 0,
+          instanceDir: `.minecraft/instances/${source.versionId}-copy-${copyId.slice(-4)}`,
+          createdAt: new Date().toISOString().slice(0, 10),
+          lastPlayedAt: undefined,
+        };
+        return [copy, ...prev];
+      });
+      pushActivity('version', 'Duplicated instance', id, 'success');
+    },
+    [pushActivity]
+  );
+
+  const handleImportVersionProfiles = useCallback(
+    (profiles: SavedVersionProfile[]): number => {
+      let added = 0;
+      setSavedProfiles((prev) => {
+        const next = [...prev];
+        for (const p of profiles) {
+          if (next.some((x) => x.id === p.id)) continue;
+          next.unshift(p);
+          added += 1;
+        }
+        return next;
+      });
+      if (added > 0) {
+        pushActivity('version', `Imported ${added} instance(s)`, 'Isolated directories assigned', 'success');
+      }
+      return added;
     },
     [pushActivity]
   );
@@ -519,7 +741,7 @@ export default function App() {
   const handleDeleteVersionProfile = useCallback(
     (id: string) => {
       setSavedProfiles((prev) => prev.filter((p) => p.id !== id));
-      pushActivity('version', 'Removed saved version profile', id, 'info');
+      pushActivity('version', 'Removed instance', id, 'info');
     },
     [pushActivity]
   );
@@ -553,6 +775,132 @@ export default function App() {
     [installedContent, pushActivity]
   );
 
+  const handleMicrosoftAuthenticated = useCallback(
+    (profile: MicrosoftAccountProfile) => {
+      setMicrosoftProfiles((prev) => {
+        const exists = prev.some((p) => p.id === profile.id);
+        if (exists) {
+          return prev.map((p) => (p.id === profile.id ? { ...p, ...profile, authState: 'authenticated' } : p));
+        }
+        return [profile, ...prev];
+      });
+      setActiveAccountRef({ mode: 'microsoft', id: profile.id });
+      setLaunchNotice(null);
+      pushActivity('account', `Signed in ${profile.username}`, 'Official Microsoft session verified', 'success');
+    },
+    [pushActivity]
+  );
+
+  const handleRefreshMicrosoftSession = useCallback(
+    async (id: string): Promise<string | null> => {
+      const target = microsoftProfiles.find((p) => p.id === id);
+      if (!target?.sessionId) return 'Session expired. Please re-authenticate with Microsoft.';
+      try {
+        const res = await fetch('/api/auth/microsoft/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: target.sessionId }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          status?: string;
+          error?: string;
+          profile?: {
+            sessionId: string;
+            uuid: string;
+            username: string;
+            skinUrl?: string | null;
+            ownsGame: boolean;
+            expiresAt?: string;
+          };
+        };
+        if (!res.ok || body.status !== 'authenticated' || !body.profile) {
+          setMicrosoftProfiles((prev) =>
+            prev.map((p) => (p.id === id ? { ...p, sessionId: undefined, authState: 'reauth_required' } : p))
+          );
+          return body.error || 'Session expired. Please re-authenticate with Microsoft.';
+        }
+        setMicrosoftProfiles((prev) =>
+          prev.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  username: body.profile!.username,
+                  skinUrl: body.profile!.skinUrl ?? p.skinUrl,
+                  ownsGame: Boolean(body.profile!.ownsGame),
+                  expiresAt: body.profile!.expiresAt,
+                  sessionId: body.profile!.sessionId,
+                  authState: 'authenticated',
+                }
+              : p
+          )
+        );
+        setLaunchNotice(null);
+        pushActivity('account', `Refreshed ${body.profile.username}`, 'Microsoft session extended', 'success');
+        return null;
+      } catch {
+        return 'Network error refreshing Microsoft session.';
+      }
+    },
+    [microsoftProfiles, pushActivity]
+  );
+
+  const handleLogoutMicrosoft = useCallback(
+    (id: string) => {
+      const target = microsoftProfiles.find((p) => p.id === id);
+      if (target?.sessionId) {
+        fetch('/api/auth/microsoft/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: target.sessionId }),
+        }).catch(() => undefined);
+      }
+      setMicrosoftProfiles((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, sessionId: undefined, authState: 'reauth_required' } : p))
+      );
+      if (target) {
+        pushActivity('account', `Logged out ${target.username}`, 'Server session cleared', 'info');
+      }
+    },
+    [microsoftProfiles, pushActivity]
+  );
+
+  const handleDeleteMicrosoft = useCallback(
+    (id: string) => {
+      const target = microsoftProfiles.find((p) => p.id === id);
+      if (target?.sessionId) {
+        fetch('/api/auth/microsoft/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: target.sessionId }),
+        }).catch(() => undefined);
+      }
+      setMicrosoftProfiles((prev) => prev.filter((p) => p.id !== id));
+      setActiveAccountRef((prev) =>
+        prev?.mode === 'microsoft' && prev.id === id ? null : prev
+      );
+      if (target) {
+        pushActivity('account', `Removed ${target.username}`, 'Microsoft account removed from device', 'info');
+      }
+    },
+    [microsoftProfiles, pushActivity]
+  );
+
+  const handleSelectAccount = useCallback(
+    (ref: ActiveAccountRef | null) => {
+      setActiveAccountRef(ref);
+      setLaunchNotice(null);
+      if (!ref) return;
+      if (ref.mode === 'microsoft') {
+        const found = microsoftProfiles.find((p) => p.id === ref.id);
+        if (found) pushActivity('account', `Switched to ${found.username}`, 'Microsoft account selected', 'info');
+      } else {
+        const found = offlineProfiles.find((p) => p.id === ref.id);
+        if (found) pushActivity('account', `Switched to ${found.username}`, 'Offline profile selected', 'info');
+      }
+    },
+    [microsoftProfiles, offlineProfiles, pushActivity]
+  );
+
   const handleCreateOffline = (rawName: string): string | null => {
     const err = validateMinecraftUsername(rawName);
     if (err) return err;
@@ -568,7 +916,8 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
     setOfflineProfiles((prev) => [...prev, profile]);
-    setActiveOfflineId(profile.id);
+    setActiveAccountRef({ mode: 'offline', id: profile.id });
+    setLaunchNotice(null);
     pushActivity('account', `Created offline profile ${username}`, 'Local UUID v3 profile active', 'success');
     return null;
   };
@@ -592,10 +941,51 @@ export default function App() {
     return null;
   };
 
+  const handleUpdateOfflineProfile = (id: string, patch: Partial<OfflineProfile>) => {
+    setOfflineProfiles((prev) =>
+      prev.map((p) => {
+        if (patch.isDefault) {
+          return p.id === id ? { ...p, ...patch, isDefault: true } : { ...p, isDefault: false };
+        }
+        return p.id === id ? { ...p, ...patch } : p;
+      })
+    );
+    pushActivity('account', 'Updated profile customization', 'Saved locally on device', 'info');
+  };
+
+  const handleImportOfflineProfiles = (imported: OfflineProfile[]): number => {
+    let addedCount = 0;
+    setOfflineProfiles((prev) => {
+      const next = [...prev];
+      for (const item of imported) {
+        if (!item?.username || validateMinecraftUsername(item.username)) continue;
+        if (next.some((p) => p.username.toLowerCase() === item.username.toLowerCase())) continue;
+        next.push({
+          id: `off_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          username: item.username.trim(),
+          uuid: generateOfflineUuid(item.username.trim()),
+          mode: 'offline',
+          createdAt: item.createdAt || new Date().toISOString(),
+          capePreset: item.capePreset,
+          nameColor: item.nameColor,
+          skinDataUrl: item.skinDataUrl,
+        });
+        addedCount += 1;
+      }
+      return next;
+    });
+    if (addedCount > 0) {
+      pushActivity('account', `Imported ${addedCount} offline profile(s)`, 'No tokens or passwords imported', 'success');
+    }
+    return addedCount;
+  };
+
   const handleDeleteOffline = (id: string) => {
     const target = offlineProfiles.find((p) => p.id === id);
     setOfflineProfiles((prev) => prev.filter((p) => p.id !== id));
-    setActiveOfflineId((prev) => (prev === id ? null : prev));
+    setActiveAccountRef((prev) =>
+      prev?.mode === 'offline' && prev.id === id ? null : prev
+    );
     if (target) {
       pushActivity('account', `Removed profile ${target.username}`, 'Offline profile deleted', 'info');
     }
@@ -603,7 +993,15 @@ export default function App() {
 
   const handleResetAllSettings = () => {
     setConfig(DEFAULT_CONFIG);
-    pushActivity('settings', 'Reset settings to default', 'All 12 categories restored', 'info');
+    pushActivity('settings', 'Reset settings to default', 'All categories restored', 'info');
+  };
+
+  const handleResetLayout = () => {
+    setConfig((prev) => ({
+      ...prev,
+      ...DEFAULT_LAYOUT_CONFIG,
+    }));
+    pushActivity('settings', 'Reset to Default Layout', 'NEXORA Zalith-inspired layout restored', 'info');
   };
 
   const handleClearCache = () => {
@@ -612,7 +1010,33 @@ export default function App() {
     pushActivity('settings', 'Cleared local queue & activity cache', 'Profiles preserved', 'info');
   };
 
-  const activeOfflineProfile = offlineProfiles.find((p) => p.id === activeOfflineId) ?? null;
+  const activeMsProfile =
+    activeAccountRef?.mode === 'microsoft'
+      ? microsoftProfiles.find((p) => p.id === activeAccountRef.id) ?? null
+      : null;
+  const activeOfflineProfile =
+    activeAccountRef?.mode === 'offline'
+      ? offlineProfiles.find((p) => p.id === activeAccountRef.id) ?? null
+      : null;
+  const activeDisplayName = activeMsProfile?.username ?? activeOfflineProfile?.username ?? null;
+  const activeAvatarSrc =
+    activeMsProfile?.skinUrl ||
+    activeOfflineProfile?.skinDataUrl ||
+    '/src/assets/images/nexora_player_avatar_1798570325425.jpg';
+  const activeAccountSubtitle = activeMsProfile
+    ? isMsProfileValid(activeMsProfile)
+      ? 'Microsoft · Verified'
+      : 'Microsoft · Re-auth'
+    : activeOfflineProfile
+      ? 'Offline Mode · Local'
+      : 'Select account';
+  const activeAccountLabel = activeMsProfile
+    ? `${activeMsProfile.username} (Microsoft)`
+    : activeOfflineProfile
+      ? `${activeOfflineProfile.username} (Offline)`
+      : null;
+  const hasAnyAccount = microsoftProfiles.length > 0 || offlineProfiles.length > 0;
+
   const effectiveVersion = selectedVersionId || manifest?.latest.release || '1.21.4';
   const activeDownloadsCount = downloads.filter((d) => d.status !== 'cancelled').length;
 
@@ -636,27 +1060,74 @@ export default function App() {
   const componentsTotal =
     componentStatus?.components.filter((c) => c.supportedOnAbi).length ?? 9;
 
-  const effectiveSetupState: 'needs_setup' | 'needs_repair' | 'completed_valid' = (() => {
-    if (componentStatus?.allMandatoryInstalled) {
-      return setupRecord?.setupCompleted && setupRecord.targetAbi === componentStatus.abi
-        ? 'completed_valid'
-        : 'needs_setup';
-    }
-    if (
-      componentStatus?.setupState === 'needs_repair' ||
-      Boolean(setupRecord?.setupCompleted)
-    ) {
-      return 'needs_repair';
-    }
-    return 'needs_setup';
-  })();
+  const isSetupCompleted = Boolean(setupRecord?.setupCompleted);
+
+  // Full-screen onboarding gate:
+  // Splash -> Welcome / Add Account (only if 0 accounts) -> First-Time Setup -> Home
+  if (!hasAnyAccount || !isSetupCompleted) {
+    return (
+      <div className="relative min-h-screen bg-[var(--nx-canvas)] text-[var(--nx-text)]">
+        {showSplash ? (
+          <div
+            className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#080914]"
+            aria-label="Loading NEXORA Launcher"
+          >
+            <img
+              src="/src/assets/images/nexora_logo_full.png"
+              alt="NEXORA Launcher"
+              referrerPolicy="no-referrer"
+              className="h-auto w-60 max-w-[70vw] object-contain sm:w-72"
+            />
+            <div className="mt-6 h-1 w-44 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full w-3/4 rounded-full bg-gradient-to-r from-[#8B35FF] to-[#B66BFF] transition-all duration-500" />
+            </div>
+            <p className="mt-3 font-mono text-[11px] text-slate-300">Initializing NEXORA Launcher...</p>
+          </div>
+        ) : !hasAnyAccount ? (
+          <WelcomeAccountScreen
+            onMicrosoftAuthenticated={handleMicrosoftAuthenticated}
+            onCreateOffline={handleCreateOffline}
+          />
+        ) : (
+          <FirstTimeSetupWizard
+            abi={detectedAbi}
+            systemInfo={systemInfo}
+            gameDirectory={config.gameDirectory}
+            componentStatus={componentStatus}
+            loading={componentLoading}
+            error={componentError}
+            manifestLoaded={Boolean(manifest)}
+            manifestVersion={manifest?.latest.release}
+            onValidate={validateComponents}
+            onRefreshManifest={loadManifest}
+            onQueueDownload={handleQueueDownload}
+            onExportZip={exportAndroidZip}
+            onComplete={handleCompleteSetup}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const landscapeMode = config.landscapeLayout ?? 'auto';
+  const navSide = config.navPosition ?? 'left';
+  const useTopNav = landscapeMode === 'top';
+  const isRailCollapsed =
+    landscapeMode === 'rail' ? true : landscapeMode === 'sidebar' ? false : config.sidebarCollapsed;
 
   return (
-    <div className="flex min-h-screen bg-[var(--nx-canvas)] text-[var(--nx-text)]">
+    <div
+      className={`nx-layout-root relative flex min-h-screen bg-[var(--nx-canvas)] text-[var(--nx-text)] ${
+        !useTopNav && navSide === 'right' ? 'md:flex-row-reverse' : ''
+      }`}
+    >
+      {/* Luminous Aurora Mesh Backdrop for Real Frosted Glass Depth */}
+      <div className="nx-aurora-bg" aria-hidden="true" />
+
       {/* Lightweight Splash Screen */}
       {showSplash && (
         <div
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#070914]"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#080914]"
           aria-label="Loading NEXORA Launcher"
         >
           <img
@@ -666,16 +1137,17 @@ export default function App() {
             className="h-auto w-60 max-w-[70vw] object-contain sm:w-72"
           />
           <div className="mt-6 h-1 w-44 overflow-hidden rounded-full bg-white/10">
-            <div className="h-full w-3/4 rounded-full bg-[var(--nx-accent)] transition-all duration-500" />
+            <div className="h-full w-3/4 rounded-full bg-gradient-to-r from-[#8B35FF] to-[#B66BFF] transition-all duration-500" />
           </div>
-          <p className="mt-3 font-mono text-[11px] text-slate-400">Initializing NEXORA Studio...</p>
+          <p className="mt-3 font-mono text-[11px] text-slate-300">Initializing NEXORA Studio...</p>
         </div>
       )}
 
-      {/* Desktop & Landscape Tablet Sidebar */}
+      {/* Floating Frosted Glass Sidebar (Desktop & Landscape Tablet) */}
+      {!useTopNav && (
       <aside
-        className={`hidden shrink-0 flex-col border-r border-white/[0.07] bg-[var(--nx-sidebar)] transition-[width] duration-200 md:flex ${
-          config.sidebarCollapsed ? 'w-[74px]' : 'w-[228px] lg:w-[244px]'
+        className={`nx-glass-sidebar sticky top-3 z-20 m-3 hidden h-[calc(100vh-1.5rem)] shrink-0 flex-col rounded-[26px] transition-[width] duration-200 md:flex ${
+          isRailCollapsed ? 'w-[76px]' : 'w-[228px] lg:w-[244px]'
         }`}
       >
         {/* Brand Row */}
@@ -689,47 +1161,47 @@ export default function App() {
               src="/src/assets/images/nexora_logo_symbol.png"
               alt="NEXORA"
               referrerPolicy="no-referrer"
-              className="h-9 w-9 shrink-0 object-contain"
+              className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_0_12px_rgba(139,53,255,0.45)]"
             />
-            {!config.sidebarCollapsed && (
+            {!isRailCollapsed && (
               <div className="min-w-0 leading-tight">
-                <p className="font-display text-[17px] font-extrabold tracking-tight whitespace-nowrap text-white">
+                <p className="font-display text-[17px] font-extrabold tracking-[0.06em] whitespace-nowrap text-white">
                   NEX<span className="text-[var(--nx-accent-bright)]">ORA</span>
                 </p>
-                <p className="text-[11px] font-medium text-slate-400">Launcher</p>
+                <p className="text-[11px] font-medium text-slate-300/80">Launcher</p>
               </div>
             )}
           </button>
 
-          {!config.sidebarCollapsed && (
+          {!isRailCollapsed && landscapeMode === 'auto' && (
             <button
               type="button"
               onClick={() => setConfig((prev) => ({ ...prev, sidebarCollapsed: true }))}
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/5 hover:text-slate-200"
+              className="rounded-lg p-1.5 text-slate-300/70 transition-colors hover:bg-white/10 hover:text-white"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {config.sidebarCollapsed && (
+        {isRailCollapsed && landscapeMode === 'auto' && (
           <div className="flex justify-center pb-2">
             <button
               type="button"
               onClick={() => setConfig((prev) => ({ ...prev, sidebarCollapsed: false }))}
               title="Expand sidebar"
               aria-label="Expand sidebar"
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/5 hover:text-slate-200"
+              className="rounded-lg p-1.5 text-slate-300/70 transition-colors hover:bg-white/10 hover:text-white"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        {/* 11-Item Vertical Navigation */}
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-2" aria-label="Main navigation">
+        {/* Vertical Frosted Glass Navigation */}
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-1.5" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -738,84 +1210,81 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
-                title={config.sidebarCollapsed ? item.label : undefined}
-                className={`group flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3 text-[13px] font-medium whitespace-nowrap transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 ${
-                  config.sidebarCollapsed ? 'justify-center px-0' : ''
+                title={isRailCollapsed ? item.label : undefined}
+                className={`group flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3 text-[13px] font-medium whitespace-nowrap transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-300 ${
+                  isRailCollapsed ? 'justify-center px-0' : ''
                 } ${
                   active
                     ? 'nx-nav-active text-white font-semibold'
-                    : 'text-slate-300/80 hover:bg-white/[0.06] hover:text-white'
+                    : 'border border-transparent text-slate-200/80 hover:border-white/10 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
                 <Icon
-                  className={`h-[17px] w-[17px] shrink-0 transition-transform duration-150 ${
-                    active ? 'text-white' : 'text-slate-400 group-hover:text-white'
+                  className={`nx-layout-icon h-[17px] w-[17px] shrink-0 transition-transform duration-150 ${
+                    active ? 'text-white' : 'text-slate-300/75 group-hover:text-white'
                   }`}
                 />
-                {!config.sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                {!config.sidebarCollapsed && item.id === 'downloads' && activeDownloadsCount > 0 && (
+                {!isRailCollapsed && <span className="truncate">{item.label}</span>}
+                {!isRailCollapsed && item.id === 'downloads' && activeDownloadsCount > 0 && (
                   <span className="ml-auto font-mono text-[11px] nx-tabular text-purple-100">
                     {activeDownloadsCount}
                   </span>
                 )}
-                {!config.sidebarCollapsed &&
-                  item.id === 'installer' &&
-                  effectiveSetupState !== 'completed_valid' && (
-                    <span
-                      className={`ml-auto h-2 w-2 rounded-full ${
-                        effectiveSetupState === 'needs_repair' ? 'bg-amber-400' : 'bg-purple-300'
-                      }`}
-                      title={
-                        effectiveSetupState === 'needs_repair'
-                          ? 'Repair required'
-                          : 'First-time setup required'
-                      }
-                    />
-                  )}
               </button>
             );
           })}
         </nav>
 
-        {/* Bottom NEXORA Build Card */}
+        {/* Bottom Player Account Glass Card (matching reference sidebar footer) */}
         <div className="p-3">
           <button
             type="button"
-            onClick={() => navigateTo('about')}
-            className={`group relative w-full overflow-hidden rounded-2xl border border-purple-500/35 bg-gradient-to-br from-[#1d1242] via-[#2b1464] to-[#4c1d95] text-left transition-colors hover:border-purple-400/70 ${
-              config.sidebarCollapsed ? 'flex h-12 items-center justify-center p-2' : 'p-3.5'
+            onClick={() => navigateTo('accounts')}
+            className={`group flex w-full items-center gap-2.5 rounded-2xl border border-white/15 bg-white/[0.07] text-left transition-colors hover:border-white/30 hover:bg-white/[0.12] ${
+              isRailCollapsed ? 'justify-center p-2' : 'p-2.5'
             }`}
           >
-            {config.sidebarCollapsed ? (
-              <Sparkles className="h-5 w-5 text-purple-200" />
-            ) : (
-              <div className="relative z-10">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-display text-xs font-extrabold tracking-wide text-white">
-                    NEXORA
+            <img
+              src={activeAvatarSrc}
+              alt="Player account"
+              referrerPolicy="no-referrer"
+              className="h-9 w-9 shrink-0 rounded-full border border-white/30 object-cover"
+            />
+            {!isRailCollapsed && (
+              <>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="truncate text-xs font-bold text-white"
+                    style={
+                      activeOfflineProfile?.nameColor
+                        ? { color: activeOfflineProfile.nameColor }
+                        : undefined
+                    }
+                  >
+                    {activeDisplayName ?? 'No Account'}
                   </p>
-                  <ChevronRight className="h-3.5 w-3.5 text-purple-200 transition-transform group-hover:translate-x-0.5" />
+                  <p className="truncate text-[10px] text-slate-300/75">
+                    {activeAccountSubtitle}
+                  </p>
                 </div>
-                <p className="mt-0.5 font-mono text-[11px] text-purple-200">v0.1.0-alpha</p>
-                <p className="mt-2 text-[11px] leading-snug text-purple-100/75">
-                  ARM64 &amp; ARMv7 Android Java launcher studio.
-                </p>
-              </div>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300/70 transition-transform group-hover:translate-x-0.5" />
+              </>
             )}
           </button>
         </div>
       </aside>
+      )}
 
       {/* Mobile / Portrait Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-[264px] max-w-[82vw] flex-col border-r border-white/10 bg-[var(--nx-sidebar)] shadow-2xl">
-            <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
+          <aside className="nx-glass-sidebar relative z-10 m-2 flex w-[264px] max-w-[84vw] flex-col rounded-3xl">
+            <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/src/assets/images/nexora_logo_symbol.png"
@@ -823,7 +1292,7 @@ export default function App() {
                   referrerPolicy="no-referrer"
                   className="h-8 w-8 object-contain"
                 />
-                <span className="font-display text-base font-extrabold tracking-tight text-white">
+                <span className="font-display text-base font-extrabold tracking-[0.05em] text-white">
                   NEX<span className="text-[var(--nx-accent-bright)]">ORA</span>
                 </span>
               </div>
@@ -831,7 +1300,7 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -846,7 +1315,7 @@ export default function App() {
                     type="button"
                     onClick={() => navigateTo(item.id)}
                     className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium ${
-                      active ? 'nx-nav-active text-white' : 'text-slate-300 hover:bg-white/5'
+                      active ? 'nx-nav-active text-white' : 'text-slate-200 hover:bg-white/[0.08]'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -865,52 +1334,45 @@ export default function App() {
       )}
 
       {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Launcher Header */}
-        <header className="sticky top-0 z-30 flex min-h-[64px] items-center justify-between gap-3 border-b border-white/[0.06] bg-[#070914]/88 px-4 py-2 backdrop-blur-md sm:px-6">
-          {/* Left: Mobile Menu + Profile Greeting / Context Title */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+        {/* Floating Translucent Top Header */}
+        <header className="sticky top-0 z-30 flex min-h-[70px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-7">
+          {/* Left: Mobile Menu + Greeting / Context Title */}
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#111528] text-slate-200 hover:border-purple-400/50 md:hidden"
+              className="nx-glass flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white md:hidden"
             >
               <Menu className="h-5 w-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigateTo('accounts')}
-              className="hidden h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-purple-500/55 bg-[#151a31] sm:block"
-              title="Manage account"
-            >
-              <img
-                src="/src/assets/images/nexora_player_avatar_1798570325425.jpg"
-                alt="Player avatar"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-              />
             </button>
 
             <div className="min-w-0">
               {activeTab === 'home' ? (
                 <>
-                  <p className="truncate font-display text-sm font-bold text-white sm:text-base">
-                    Welcome back, {activeOfflineProfile ? activeOfflineProfile.username : 'Player'}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-400 sm:text-xs">
-                    {activeOfflineProfile
-                      ? 'Offline local profile · Ready to inspect & launch'
-                      : 'Ready to configure Minecraft Java Edition'}
+                  <h1 className="truncate font-display text-lg font-extrabold tracking-tight text-white sm:text-2xl">
+                    Welcome back,{' '}
+                    <span
+                      style={
+                        activeOfflineProfile?.nameColor
+                          ? { color: activeOfflineProfile.nameColor }
+                          : undefined
+                      }
+                    >
+                      {activeDisplayName ?? 'Player'}
+                    </span>
+                  </h1>
+                  <p className="truncate text-xs text-slate-200/80">
+                    Minecraft {effectiveVersion} · Java {config.javaMajor} · {config.renderer}
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="truncate font-display text-sm font-bold text-white sm:text-base">
+                  <p className="truncate font-display text-lg font-extrabold tracking-tight text-white sm:text-xl">
                     {currentNavLabel}
                   </p>
-                  <p className="truncate text-[11px] text-slate-400">
+                  <p className="truncate text-xs text-slate-200/75">
                     NEXORA · Minecraft {effectiveVersion} · Java {config.javaMajor}
                   </p>
                 </>
@@ -918,40 +1380,44 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Read-Only Detected ABI Badge, Online/Clock, Search, Activity Bell, Settings */}
+          {/* Right: Frosted Search Bar + Online Clock + Activity + Files + Settings */}
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-            <div
-              title="Automatically detected system / APK architecture (read-only)"
-              className="hidden h-9 items-center gap-2 whitespace-nowrap rounded-xl border border-white/10 bg-[#111528] px-3 text-xs font-medium text-slate-200 lg:inline-flex"
-            >
-              <Cpu className="h-3.5 w-3.5 text-sky-400" />
-              <span className="font-mono">
-                {systemInfo?.apkBuildLabel ?? (detectedAbi === 'arm64-v8a' ? 'ARM64' : 'ARMv7')}
-              </span>
-              <span className="text-slate-500">|</span>
-              <span className="text-slate-400">{config.renderer}</span>
-            </div>
-
-            <span
-              className="hidden items-center gap-1.5 px-1 text-xs text-slate-400 xl:inline-flex"
-              title={online ? 'Network connected' : 'Offline mode'}
-            >
-              {online ? (
-                <Wifi className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <WifiOff className="h-3.5 w-3.5 text-rose-400" />
-              )}
-              <span className="font-mono nx-tabular">{clockText}</span>
-            </span>
-
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label="Quick search"
               title="Quick search (Ctrl+K)"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#111528] text-slate-300 transition-colors hover:border-purple-400/50 hover:text-white"
+              className="nx-panel flex h-10 items-center gap-2.5 rounded-2xl px-3 text-xs text-slate-200/85 transition-colors hover:border-white/30 hover:text-white sm:min-w-[200px] lg:min-w-[240px]"
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-4 w-4 shrink-0 text-white/80" />
+              <span className="hidden truncate sm:inline">Search versions, mods, files...</span>
+              <kbd className="ml-auto hidden rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 lg:inline">
+                Ctrl K
+              </kbd>
+            </button>
+
+            {config.showTopClock !== false && (
+              <span
+                className="hidden items-center gap-1.5 rounded-2xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs text-slate-200 backdrop-blur-md xl:inline-flex"
+                title={online ? 'Network connected' : 'Offline mode'}
+              >
+                {online ? (
+                  <Wifi className="h-3.5 w-3.5 text-emerald-300" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 text-rose-300" />
+                )}
+                <span className="font-mono nx-tabular">{clockText}</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => navigateTo('files')}
+              aria-label="Open file manager"
+              title="File Manager"
+              className="nx-panel hidden h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-slate-100 transition-colors hover:border-white/30 sm:flex"
+            >
+              <FolderOpen className="h-4 w-4" />
             </button>
 
             <div className="relative" ref={notifRef}>
@@ -960,10 +1426,10 @@ export default function App() {
                 onClick={() => setNotifOpen((v) => !v)}
                 aria-label="Recent activity"
                 title="Launcher activity"
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-colors ${
                   notifOpen
-                    ? 'border-purple-400/70 bg-purple-600/25 text-purple-200'
-                    : 'border-white/10 bg-[#111528] text-slate-300 hover:border-purple-400/50 hover:text-white'
+                    ? 'nx-nav-active text-white'
+                    : 'nx-panel text-slate-100 hover:border-white/30'
                 }`}
               >
                 <Bell className="h-4 w-4" />
@@ -971,20 +1437,20 @@ export default function App() {
 
               {notifOpen && (
                 <div className="nx-glass absolute right-0 top-12 z-40 w-[320px] max-w-[90vw] overflow-hidden rounded-2xl">
-                  <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                  <div className="flex items-center justify-between border-b border-white/12 px-4 py-3">
                     <p className="font-display text-xs font-bold text-white">Launcher Activity</p>
                     <button
                       type="button"
                       onClick={() => setActivity([])}
                       disabled={activity.length === 0}
-                      className="text-[11px] text-slate-400 hover:text-purple-300 disabled:opacity-40"
+                      className="text-[11px] text-slate-300 hover:text-purple-200 disabled:opacity-40"
                     >
                       Clear
                     </button>
                   </div>
-                  <div className="max-h-72 divide-y divide-white/[0.06] overflow-y-auto">
+                  <div className="max-h-72 divide-y divide-white/[0.08] overflow-y-auto">
                     {activity.length === 0 ? (
-                      <p className="px-4 py-6 text-center text-xs text-slate-400">
+                      <p className="px-4 py-6 text-center text-xs text-slate-300">
                         No session events recorded yet.
                       </p>
                     ) : (
@@ -992,11 +1458,11 @@ export default function App() {
                         <div key={ev.id} className="px-4 py-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <p className="truncate text-xs font-semibold text-white">{ev.title}</p>
-                            <span className="shrink-0 font-mono text-[10px] nx-tabular text-slate-500">
+                            <span className="shrink-0 font-mono text-[10px] nx-tabular text-slate-300">
                               {ev.timestamp}
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-[11px] text-slate-400">{ev.detail}</p>
+                          <p className="mt-0.5 truncate text-[11px] text-slate-300/80">{ev.detail}</p>
                         </div>
                       ))
                     )}
@@ -1004,9 +1470,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigateTo('downloads')}
-                    className="block w-full border-t border-white/10 bg-white/[0.03] px-4 py-2.5 text-center text-xs font-semibold text-purple-300 hover:bg-purple-500/15"
+                    className="block w-full border-t border-white/12 bg-white/[0.06] px-4 py-2.5 text-center text-xs font-semibold text-purple-200 hover:bg-purple-500/20"
                   >
-                    Open Downloads Queue ({activeDownloadsCount})
+                    Open Task Manager ({activeDownloadsCount})
                   </button>
                 </div>
               )}
@@ -1017,15 +1483,41 @@ export default function App() {
               onClick={() => navigateTo('settings')}
               aria-label="Open settings"
               title="Settings"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#111528] text-slate-300 transition-colors hover:border-purple-400/50 hover:text-white"
+              className="nx-panel flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-slate-100 transition-colors hover:border-white/30"
             >
               <Settings className="h-4 w-4" />
             </button>
           </div>
         </header>
 
+        {/* Optional Top Navigation Strip (when user chooses Landscape Layout: Top Bar) */}
+        {useTopNav && (
+          <nav
+            aria-label="Top navigation"
+            className="nx-glass-sidebar mx-4 mb-3 hidden items-center gap-1 overflow-x-auto rounded-2xl p-1.5 md:flex lg:mx-7"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-all ${
+                    active ? 'nx-nav-active text-white' : 'text-slate-200/80 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Icon className="nx-layout-icon h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
         {/* Scrollable Content Area */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-5">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-6 pt-1 sm:px-6 lg:px-7">
           {activeTab === 'home' && (
             <DashboardView
               manifest={manifest}
@@ -1037,31 +1529,17 @@ export default function App() {
               detectedAbi={detectedAbi}
               onUpdateConfig={setConfig}
               activeOfflineProfile={activeOfflineProfile}
+              activeAccountLabel={activeAccountLabel}
               componentStatus={componentStatus}
               componentLoading={componentLoading}
               projectFiles={projectFiles}
               activity={activity}
               downloads={downloads}
+              savedProfiles={savedProfiles}
               installedContentCount={installedContent.length}
               onNavigate={navigateTo}
-              onPlayClick={() => setLaunchModalOpen(true)}
+              onPlayClick={handleOpenLaunch}
               onExportZip={exportAndroidZip}
-            />
-          )}
-          {activeTab === 'installer' && (
-            <InstallerView
-              abi={detectedAbi}
-              data={componentStatus}
-              setupRecord={setupRecord}
-              effectiveSetupState={effectiveSetupState}
-              loading={componentLoading}
-              error={componentError}
-              onRefresh={inspectComponents}
-              onValidate={validateComponents}
-              onExportZip={exportAndroidZip}
-              onQueueDownload={handleQueueDownload}
-              onStartNexora={handleStartNexora}
-              onOpenPreviewHome={() => navigateTo('home')}
             />
           )}
           {activeTab === 'versions' && (
@@ -1072,30 +1550,35 @@ export default function App() {
               selectedVersionId={effectiveVersion}
               savedProfiles={savedProfiles}
               onSaveProfile={handleSaveVersionProfile}
+              onUpdateProfile={handleUpdateVersionProfile}
+              onDuplicateProfile={handleDuplicateVersionProfile}
+              onImportProfiles={handleImportVersionProfiles}
               onDeleteProfile={handleDeleteVersionProfile}
               onSelectVersion={handleSelectVersion}
               onRefresh={loadManifest}
               onQueueDownload={handleQueueDownload}
-              onLaunchSelected={() => setLaunchModalOpen(true)}
+              onLaunchSelected={handleOpenLaunch}
               onOpenSettings={() => navigateTo('settings')}
             />
           )}
           {activeTab === 'accounts' && (
             <AccountsView
+              microsoftProfiles={microsoftProfiles}
               offlineProfiles={offlineProfiles}
-              activeOfflineId={activeOfflineId}
+              activeAccountRef={activeAccountRef}
+              launchNotice={launchNotice}
+              onDismissLaunchNotice={() => setLaunchNotice(null)}
+              onSelectAccount={handleSelectAccount}
+              onMicrosoftAuthenticated={handleMicrosoftAuthenticated}
+              onRefreshMicrosoftSession={handleRefreshMicrosoftSession}
+              onLogoutMicrosoft={handleLogoutMicrosoft}
+              onDeleteMicrosoft={handleDeleteMicrosoft}
               onCreateOffline={handleCreateOffline}
               onRenameOffline={handleRenameOffline}
-              onSelectOffline={(id) => {
-                setActiveOfflineId(id);
-                if (id) {
-                  const found = offlineProfiles.find((p) => p.id === id);
-                  if (found) pushActivity('account', `Switched to ${found.username}`, 'Offline profile active', 'info');
-                }
-              }}
+              onUpdateOffline={handleUpdateOfflineProfile}
+              onImportOffline={handleImportOfflineProfiles}
               onDeleteOffline={handleDeleteOffline}
               onNavigateSettings={() => navigateTo('settings')}
-              onNavigateAbout={() => navigateTo('about')}
             />
           )}
           {activeTab === 'mods' && (
@@ -1103,6 +1586,18 @@ export default function App() {
               defaultMcVersion={effectiveVersion}
               initialType="mod"
               initialLoader={loaderPreset}
+              installedItems={installedContent}
+              onAddInstalled={handleAddInstalledContent}
+              onToggleInstalled={handleToggleInstalledContent}
+              onRemoveInstalled={handleRemoveInstalledContent}
+              onQueueDownload={handleQueueDownload}
+            />
+          )}
+          {activeTab === 'modpacks' && (
+            <ModsView
+              defaultMcVersion={effectiveVersion}
+              initialType="modpack"
+              initialLoader="all"
               installedItems={installedContent}
               onAddInstalled={handleAddInstalledContent}
               onToggleInstalled={handleToggleInstalledContent}
@@ -1134,6 +1629,13 @@ export default function App() {
               onQueueDownload={handleQueueDownload}
             />
           )}
+          {activeTab === 'controls' && (
+            <ControlsHubView
+              config={config}
+              onConfigChange={setConfig}
+              onNotify={(title, detail) => pushActivity('settings', title, detail, 'info')}
+            />
+          )}
           {activeTab === 'downloads' && (
             <DownloadsView
               items={downloads}
@@ -1148,18 +1650,29 @@ export default function App() {
             />
           )}
           {activeTab === 'settings' && (
-            <ControlsConfigView
+            <SettingsHubView
               config={config}
               detectedAbi={detectedAbi}
               systemInfo={systemInfo}
-              onConfigChange={setConfig}
-              onResetAll={handleResetAllSettings}
-              onClearCache={handleClearCache}
-              onRefreshManifest={loadManifest}
-              onNavigateAbout={() => navigateTo('about')}
               manifest={manifest}
+              manifestLoading={manifestLoading}
               componentStatus={componentStatus}
-              onNotify={(title, detail) => pushActivity('settings', title, detail, 'info')}
+              componentLoading={componentLoading}
+              componentError={componentError}
+              setupCompleted={isSetupCompleted}
+              savedProfiles={savedProfiles}
+              activity={activity}
+              onConfigChange={setConfig}
+              onRefreshManifest={loadManifest}
+              onRefreshComponents={inspectComponents}
+              onValidateComponents={validateComponents}
+              onExportZip={exportAndroidZip}
+              onQueueDownload={handleQueueDownload}
+              onResetSetup={handleResetSetup}
+              onResetLayout={handleResetLayout}
+              onClearCache={handleClearCache}
+              onClearActivity={() => setActivity([])}
+              onResetAll={handleResetAllSettings}
             />
           )}
           {activeTab === 'files' && (
@@ -1169,16 +1682,31 @@ export default function App() {
               onActivity={(title, detail) => pushActivity('file', title, detail, 'info')}
             />
           )}
-          {activeTab === 'about' && (
-            <AuditView
-              manifest={manifest}
-              manifestLoading={manifestLoading}
-              onRefreshManifest={loadManifest}
-              componentStatus={componentStatus}
-              onExportZip={exportAndroidZip}
-            />
-          )}
         </main>
+
+        {/* Compact Bottom Navigation (Portrait Phone < md) */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="nx-glass-sidebar sticky bottom-0 z-30 flex items-center justify-around border-t border-white/12 px-1 py-1.5 md:hidden"
+        >
+          {NAV_ITEMS.filter((i) => i.mobilePrimary).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold transition-colors ${
+                  active ? 'nx-nav-active text-white' : 'text-slate-300/80 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* Quick Search Modal (Ctrl+K) */}
@@ -1342,18 +1870,26 @@ export default function App() {
               />
               <PreflightRow
                 ready={launchStage >= 3}
-                ok={!(detectedAbi === 'armeabi-v7a' && config.renderer === 'ZINK')}
+                ok={
+                  !(detectedAbi === 'armeabi-v7a' && (config.renderer === 'ZINK' || config.renderer === 'MOBILEGLUES'))
+                }
                 label="RAM & Renderer Profile"
-                value={`${config.allocatedRamMb} MB · ${config.renderer}`}
+                value={`${config.allocatedRamMb} MB · ${config.renderer}${
+                  detectedAbi === 'armeabi-v7a' && (config.renderer === 'ZINK' || config.renderer === 'MOBILEGLUES')
+                    ? ' (ARM64 only)'
+                    : ' (native .so verified on Android)'
+                }`}
               />
               <PreflightRow
                 ready={launchStage >= 4}
-                ok={Boolean(activeOfflineProfile)}
+                ok={Boolean(activeMsProfile ? isMsProfileValid(activeMsProfile) : activeOfflineProfile)}
                 label="Active Account Profile"
                 value={
-                  activeOfflineProfile
-                    ? `${activeOfflineProfile.username} (Offline)`
-                    : 'Sign in on Android / select Offline'
+                  activeMsProfile
+                    ? `${activeMsProfile.username} (Microsoft${isMsProfileValid(activeMsProfile) ? ' · Verified' : ' · Re-auth'})`
+                    : activeOfflineProfile
+                      ? `${activeOfflineProfile.username} (Offline)`
+                      : 'No account selected'
                 }
               />
               <PreflightRow
@@ -1364,18 +1900,34 @@ export default function App() {
               />
             </div>
 
-            {offlineProfiles.length > 0 && (
+            {hasAnyAccount && (
               <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-[#090c1a] px-3.5 py-2.5 text-xs">
-                <span className="text-slate-300">Switch local offline profile</span>
+                <span className="text-slate-300">Switch active account</span>
                 <select
-                  value={activeOfflineId ?? ''}
-                  onChange={(e) => setActiveOfflineId(e.target.value || null)}
+                  value={activeAccountRef ? `${activeAccountRef.mode}:${activeAccountRef.id}` : ''}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (!raw) {
+                      handleSelectAccount(null);
+                      return;
+                    }
+                    const [mode, ...rest] = raw.split(':');
+                    const id = rest.join(':');
+                    if (mode === 'microsoft' || mode === 'offline') {
+                      handleSelectAccount({ mode, id });
+                    }
+                  }}
                   className="nx-input rounded-lg px-2.5 py-1 font-mono text-xs"
                 >
-                  <option value="">None (Microsoft mode)</option>
+                  <option value="">None</option>
+                  {microsoftProfiles.map((p) => (
+                    <option key={`ms:${p.id}`} value={`microsoft:${p.id}`}>
+                      {p.username} (Microsoft)
+                    </option>
+                  ))}
                   {offlineProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.username}
+                    <option key={`off:${p.id}`} value={`offline:${p.id}`}>
+                      {p.username} (Offline)
                     </option>
                   ))}
                 </select>
@@ -1387,11 +1939,11 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setLaunchModalOpen(false);
-                  navigateTo('installer');
+                  navigateTo('controls');
                 }}
                 className="inline-flex min-h-[38px] items-center rounded-xl border border-white/15 bg-[#151a31] px-4 py-2 text-xs font-medium text-slate-200 hover:border-purple-400/50"
               >
-                Open Installer
+                Controls
               </button>
               <button
                 type="button"

@@ -1,30 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="nexora_bg_canvas">#080A14</color>
-    <color name="nexora_bg_sidebar">#0C0F1D</color>
-    <color name="nexora_bg_surface">#121629</color>
-    <color name="nexora_bg_elevated">#191E36</color>
-    <color name="nexora_border">#2B2E4A</color>
-    <color name="nexora_accent">#8B5CF6</color>
-    <color name="nexora_accent_bright">#A855F7</color>
-    <color name="nexora_accent_pressed">#6D28D9</color>
+    <color name="nexora_bg_canvas">#080914</color>
+    <color name="nexora_bg_sidebar">#0D1020</color>
+    <color name="nexora_bg_surface">#111426</color>
+    <color name="nexora_bg_elevated">#191D36</color>
+    <color name="nexora_border">#338B35FF</color>
+    <color name="nexora_accent">#8B35FF</color>
+    <color name="nexora_accent_bright">#B66BFF</color>
+    <color name="nexora_accent_pressed">#6B1FE0</color>
     <color name="nexora_text_primary">#F8FAFC</color>
-    <color name="nexora_text_secondary">#94A3B8</color>
+    <color name="nexora_text_secondary">#9CA3AF</color>
     <color name="nexora_warning">#F59E0B</color>
     <color name="nexora_danger">#F43F5E</color>
     <color name="nexora_ok">#10B981</color>
-    <color name="nexora_divider">#1F233B</color>
-    <color name="nexora_accent_soft">#228B5CF6</color>
-    <color name="nexora_row_pressed">#181C33</color>
+    <color name="nexora_divider">#22FFFFFF</color>
+    <color name="nexora_accent_soft">#268B35FF</color>
+    <color name="nexora_row_pressed">#1A1E38</color>
     <color name="nexora_ok_soft">#2210B981</color>
     <color name="nexora_warn_soft">#26F59E0B</color>
     <color name="nexora_warn_border">#99F59E0B</color>
     <color name="nexora_danger_soft">#22F43F5E</color>
     <color name="nexora_bg_amoled">#03040A</color>
-    <color name="nexora_bg_card_navy">#111428</color>
+    <color name="nexora_bg_card_navy">#111426</color>
     <color name="nexora_bg_table">#0D1020</color>
-    <color name="nexora_border_purple">#383A63</color>
-    <color name="nexora_accent_neon">#9333EA</color>
-    <color name="nexora_accent_glow">#C084FC</color>
-    <color name="nexora_cyan_accent">#06B6D4</color>
+    <color name="nexora_border_purple">#44B66BFF</color>
+    <color name="nexora_accent_neon">#8B35FF</color>
+    <color name="nexora_accent_glow">#B66BFF</color>
+    <color name="nexora_cyan_accent">#38BDF8</color>
 </resources>

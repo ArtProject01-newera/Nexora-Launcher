@@ -27,7 +27,9 @@ public class LaunchConfig {
     public enum Renderer {
         GL4ES("GL4ES (OpenGL ES 2.0/3.0)"),
         ANGLE("ANGLE (Vulkan/GLES)"),
+        LTW("LTW (OpenGL ES 3.x Translator)"),
         ZINK("Zink (Mesa Vulkan — ARM64 only)"),
+        MOBILEGLUES("MobileGlues (OpenGL ES 3.x — ARM64 only)"),
         VIRGL("VirGL (Experimental)");
 
         public final String displayName;
@@ -116,6 +118,7 @@ public class LaunchConfig {
     public boolean disableIncompatibleRenderers = true;
     public boolean gl4esNoError = true;
     public boolean zinkLazyDescriptors = true;
+    public boolean mobileGluesMultidraw = true;
 
     // 6. Controls Settings (touch layout stored in ControlLayoutManager / nexora_controls.json)
     public boolean touchControlsEnabled = true;
@@ -207,6 +210,7 @@ public class LaunchConfig {
         cfg.disableIncompatibleRenderers = prefs.getBoolean("disable_incompat_renderers", true);
         cfg.gl4esNoError = prefs.getBoolean("gl4es_no_error", true);
         cfg.zinkLazyDescriptors = prefs.getBoolean("zink_lazy_descriptors", true);
+        cfg.mobileGluesMultidraw = prefs.getBoolean("mobileglues_multidraw", true);
 
         // Controls
         cfg.touchControlsEnabled = prefs.getBoolean("touch_controls_enabled", true);
@@ -296,6 +300,7 @@ public class LaunchConfig {
                 .putBoolean("disable_incompat_renderers", disableIncompatibleRenderers)
                 .putBoolean("gl4es_no_error", gl4esNoError)
                 .putBoolean("zink_lazy_descriptors", zinkLazyDescriptors)
+                .putBoolean("mobileglues_multidraw", mobileGluesMultidraw)
                 // Controls
                 .putBoolean("touch_controls_enabled", touchControlsEnabled)
                 .putBoolean("physical_keyboard_enabled", physicalKeyboardEnabled)
@@ -441,6 +446,7 @@ public class LaunchConfig {
         this.disableIncompatibleRenderers = true;
         this.gl4esNoError = true;
         this.zinkLazyDescriptors = true;
+        this.mobileGluesMultidraw = true;
         this.touchControlsEnabled = true;
         this.physicalKeyboardEnabled = true;
         this.physicalMouseEnabled = true;
@@ -569,6 +575,7 @@ public class LaunchConfig {
         obj.put("disableIncompatibleRenderers", disableIncompatibleRenderers);
         obj.put("gl4esNoError", gl4esNoError);
         obj.put("zinkLazyDescriptors", zinkLazyDescriptors);
+        obj.put("mobileGluesMultidraw", mobileGluesMultidraw);
         obj.put("touchControlsEnabled", touchControlsEnabled);
         obj.put("physicalKeyboardEnabled", physicalKeyboardEnabled);
         obj.put("physicalMouseEnabled", physicalMouseEnabled);
@@ -655,6 +662,7 @@ public class LaunchConfig {
         cfg.disableIncompatibleRenderers = obj.optBoolean("disableIncompatibleRenderers", true);
         cfg.gl4esNoError = obj.optBoolean("gl4esNoError", true);
         cfg.zinkLazyDescriptors = obj.optBoolean("zinkLazyDescriptors", true);
+        cfg.mobileGluesMultidraw = obj.optBoolean("mobileGluesMultidraw", true);
         cfg.touchControlsEnabled = obj.optBoolean("touchControlsEnabled", true);
         cfg.physicalKeyboardEnabled = obj.optBoolean("physicalKeyboardEnabled", true);
         cfg.physicalMouseEnabled = obj.optBoolean("physicalMouseEnabled", true);

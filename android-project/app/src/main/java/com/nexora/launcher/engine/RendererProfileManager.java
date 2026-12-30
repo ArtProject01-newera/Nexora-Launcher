@@ -133,8 +133,13 @@ public class RendererProfileManager {
         if (renderer == LaunchConfig.Renderer.ZINK) {
             return "arm64-v8a".equals(abi) && supportsVulkan11;
         }
-        if (renderer == LaunchConfig.Renderer.ANGLE || renderer == LaunchConfig.Renderer.VIRGL) {
-            // If glesMajor is known (> 0), require OpenGL ES 3.0+ for ANGLE/VirGL backends.
+        if (renderer == LaunchConfig.Renderer.MOBILEGLUES) {
+            return "arm64-v8a".equals(abi) && (glesMajor == 0 || glesMajor >= 3);
+        }
+        if (renderer == LaunchConfig.Renderer.ANGLE
+                || renderer == LaunchConfig.Renderer.LTW
+                || renderer == LaunchConfig.Renderer.VIRGL) {
+            // If glesMajor is known (> 0), require OpenGL ES 3.0+ for ANGLE/LTW/VirGL backends.
             return glesMajor == 0 || glesMajor >= 3;
         }
         return true;
@@ -147,6 +152,10 @@ public class RendererProfileManager {
                 return new String[]{"libgl4es_114.so"};
             case ANGLE:
                 return new String[]{"libEGL_angle.so"};
+            case LTW:
+                return new String[]{"libltw.so"};
+            case MOBILEGLUES:
+                return new String[]{"libmobileglues.so"};
             case ZINK:
             case VIRGL:
                 // Official upstream component manifest downloads libOSMesa.so; legacy packs may use libOSMesa_8.so.
@@ -273,7 +282,26 @@ public class RendererProfileManager {
             }
         }
 
-        if ((target == LaunchConfig.Renderer.ANGLE || target == LaunchConfig.Renderer.VIRGL)
+        if (target == LaunchConfig.Renderer.MOBILEGLUES) {
+            if (!"arm64-v8a".equals(abi)) {
+                return new RendererReadiness(
+                        target, ReadinessStatus.NOT_COMPATIBLE, expectedLib,
+                        "Not Compatible (ARMv7)",
+                        false, false, false, false
+                );
+            }
+            if (glesMajor > 0 && glesMajor < 3) {
+                return new RendererReadiness(
+                        target, ReadinessStatus.NOT_COMPATIBLE, expectedLib,
+                        "Not Compatible (requires OpenGL ES 3.0+)",
+                        false, false, false, false
+                );
+            }
+        }
+
+        if ((target == LaunchConfig.Renderer.ANGLE
+                || target == LaunchConfig.Renderer.LTW
+                || target == LaunchConfig.Renderer.VIRGL)
                 && glesMajor > 0 && glesMajor < 3) {
             return new RendererReadiness(
                     target, ReadinessStatus.NOT_COMPATIBLE, expectedLib,
@@ -461,13 +489,14 @@ public class RendererProfileManager {
 
     public static RendererSpec buildSpec(LaunchConfig config, String abi) {
         if (config == null) {
-            return buildSpec(LaunchConfig.Renderer.GL4ES, abi, true, true);
+            return buildSpec(LaunchConfig.Renderer.GL4ES, abi, true, true, true);
         }
         return buildSpec(
                 config.renderer != null ? config.renderer : LaunchConfig.Renderer.GL4ES,
                 abi,
                 config.gl4esNoError,
-                config.zinkLazyDescriptors
+                config.zinkLazyDescriptors,
+                config.mobileGluesMultidraw
         );
     }
 
@@ -476,6 +505,16 @@ public class RendererProfileManager {
             String abi,
             boolean gl4esNoError,
             boolean zinkLazyDescriptors
+    ) {
+        return buildSpec(renderer, abi, gl4esNoError, zinkLazyDescriptors, true);
+    }
+
+    public static RendererSpec buildSpec(
+            LaunchConfig.Renderer renderer,
+            String abi,
+            boolean gl4esNoError,
+            boolean zinkLazyDescriptors,
+            boolean mobileGluesMultidraw
     ) {
         Map<String, String> env = new LinkedHashMap<>();
         LaunchConfig.Renderer safe = renderer != null ? renderer : LaunchConfig.Renderer.GL4ES;
@@ -507,6 +546,19 @@ public class RendererProfileManager {
                     env.put("ZINK_DESCRIPTORS", "lazy");
                 }
                 return new RendererSpec(safe, "OSMesa", "libOSMesa.so", env, "MIT");
+
+            case LTW:
+                env.put("POJAV_RENDERER", "opengles3_ltw");
+                env.put("LIBGL_ES", "3");
+                return new RendererSpec(safe, "ltw", "libltw.so", env, "LGPL-2.1-or-later");
+
+            case MOBILEGLUES:
+                env.put("POJAV_RENDERER", "opengles3_mobileglues");
+                env.put("LIBGL_ES", "3");
+                if (mobileGluesMultidraw) {
+                    env.put("MG_MULTIDRAW", "1");
+                }
+                return new RendererSpec(safe, "mobileglues", "libmobileglues.so", env, "LGPL-2.1-or-later");
 
             case VIRGL:
             default:

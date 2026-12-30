@@ -58,6 +58,7 @@ public class ControlLayoutManager {
     public static final String TYPE_CUSTOM = "custom";
 
     // Preset identifiers
+    public static final String PRESET_BEDROCK = "bedrock";
     public static final String PRESET_DEFAULT_PC = "default_pc";
     public static final String PRESET_SURVIVAL = "survival";
     public static final String PRESET_CREATIVE = "creative";
@@ -66,6 +67,7 @@ public class ControlLayoutManager {
     public static final String PRESET_CUSTOM = "custom";
 
     public static final String[] PRESET_IDS = new String[]{
+            PRESET_BEDROCK,
             PRESET_DEFAULT_PC,
             PRESET_SURVIVAL,
             PRESET_CREATIVE,
@@ -75,6 +77,7 @@ public class ControlLayoutManager {
     };
 
     public static final String[] PRESET_LABELS = new String[]{
+            "Minecraft Bedrock",
             "Default PC",
             "Survival",
             "Creative",
@@ -88,17 +91,21 @@ public class ControlLayoutManager {
     private static final Set<String> KNOWN_LAYOUT_FIELDS = new HashSet<>(Arrays.asList(
             "schemaVersion", "name", "presetId", "joystickEnabled",
             "joystickX", "joystickY", "joystickSize", "joystickOpacity",
+            "joystickDeadzone", "joystickSensitivity", "joystickFloating",
+            "joystickDiagonal", "joystickAutoSprint", "joystickSprintThreshold",
             "overlayOpacity", "controlsVisible", "mouseCaptureDefault",
             "mouseSensitivity", "scrollSensitivity", "invertY",
             "buttonSpacing", "buttons"
     ));
 
     private static final Set<String> LAYOUT_BOOLEAN_FIELDS = new HashSet<>(Arrays.asList(
-            "joystickEnabled", "controlsVisible", "mouseCaptureDefault", "invertY"
+            "joystickEnabled", "joystickFloating", "joystickDiagonal", "joystickAutoSprint",
+            "controlsVisible", "mouseCaptureDefault", "invertY"
     ));
 
     private static final Set<String> LAYOUT_NUMBER_FIELDS = new HashSet<>(Arrays.asList(
             "schemaVersion", "joystickX", "joystickY", "joystickSize", "joystickOpacity",
+            "joystickDeadzone", "joystickSensitivity", "joystickSprintThreshold",
             "overlayOpacity", "mouseSensitivity", "scrollSensitivity", "buttonSpacing"
     ));
 
@@ -107,20 +114,21 @@ public class ControlLayoutManager {
     ));
 
     private static final Set<String> KNOWN_BUTTON_FIELDS = new HashSet<>(Arrays.asList(
-            "id", "label", "binding", "x", "y", "width", "height", "opacity",
-            "toggleable", "type", "controllerBinding", "rotation", "borderRadius", "visible"
+            "id", "label", "binding", "x", "y", "width", "height", "scale", "opacity",
+            "bgColor", "icon", "toggleable", "longPressEnabled", "longPressBinding",
+            "type", "controllerBinding", "rotation", "borderRadius", "visible"
     ));
 
     private static final Set<String> BUTTON_BOOLEAN_FIELDS = new HashSet<>(Arrays.asList(
-            "toggleable", "visible"
+            "toggleable", "longPressEnabled", "visible"
     ));
 
     private static final Set<String> BUTTON_NUMBER_FIELDS = new HashSet<>(Arrays.asList(
-            "x", "y", "width", "height", "opacity", "rotation", "borderRadius"
+            "x", "y", "width", "height", "scale", "opacity", "rotation", "borderRadius"
     ));
 
     private static final Set<String> BUTTON_STRING_FIELDS = new HashSet<>(Arrays.asList(
-            "id", "label", "binding", "type", "controllerBinding"
+            "id", "label", "binding", "bgColor", "icon", "longPressBinding", "type", "controllerBinding"
     ));
 
     private final File layoutFile;
@@ -370,6 +378,9 @@ public class ControlLayoutManager {
         layout.joystickX = clamp(layout.joystickX, 0f, 0.90f);
         layout.joystickY = clamp(layout.joystickY, 0f, 0.90f);
         layout.joystickOpacity = layout.joystickOpacity <= 0f ? 0.85f : clamp(layout.joystickOpacity, 0.15f, 1.0f);
+        layout.joystickDeadzone = clamp(layout.joystickDeadzone <= 0f ? 0.18f : layout.joystickDeadzone, 0.0f, 0.50f);
+        layout.joystickSensitivity = clamp(layout.joystickSensitivity <= 0f ? 1.0f : layout.joystickSensitivity, 0.4f, 2.5f);
+        layout.joystickSprintThreshold = clamp(layout.joystickSprintThreshold <= 0f ? 0.92f : layout.joystickSprintThreshold, 0.5f, 1.0f);
         layout.mouseSensitivity = clamp(layout.mouseSensitivity <= 0f ? 1.0f : layout.mouseSensitivity, 0.2f, 3.0f);
         layout.scrollSensitivity = clamp(layout.scrollSensitivity <= 0f ? 1.0f : layout.scrollSensitivity, 0.2f, 3.0f);
         layout.buttonSpacing = clamp(layout.buttonSpacing, 0f, 0.08f);
@@ -394,14 +405,24 @@ public class ControlLayoutManager {
             if (btn.controllerBinding == null) {
                 btn.controllerBinding = "";
             }
+            if (btn.bgColor == null || btn.bgColor.trim().isEmpty()) {
+                btn.bgColor = "#12162B";
+            }
+            if (btn.icon == null || btn.icon.trim().isEmpty()) {
+                btn.icon = "none";
+            }
+            if (btn.longPressBinding == null) {
+                btn.longPressBinding = "";
+            }
             float maxW = TYPE_MOUSE_MOVE.equals(btn.type) ? 0.65f : 0.45f;
             float maxH = TYPE_MOUSE_MOVE.equals(btn.type) ? 0.65f : 0.45f;
             btn.width = clamp(btn.width, 0.04f, maxW);
             btn.height = clamp(btn.height, 0.05f, maxH);
+            btn.scale = clamp(btn.scale <= 0f ? 1.0f : btn.scale, 0.5f, 2.0f);
             btn.x = clamp(btn.x, 0f, Math.max(0f, 1f - btn.width));
             btn.y = clamp(btn.y, 0f, Math.max(0f, 1f - btn.height));
             btn.opacity = clamp(btn.opacity <= 0f ? 0.78f : btn.opacity, 0.10f, 1.0f);
-            btn.borderRadius = clamp(btn.borderRadius < 0f ? 12f : btn.borderRadius, 0f, 48f);
+            btn.borderRadius = clamp(btn.borderRadius < 0f ? 12f : btn.borderRadius, 0f, 99f);
             btn.rotation = clamp(btn.rotation, -180f, 180f);
         }
         for (int i = layout.buttons.size() - 1; i >= 0; i--) {
@@ -438,6 +459,9 @@ public class ControlLayoutManager {
         if (presetId == null) return PRESET_DEFAULT_PC;
         String key = presetId.trim().toLowerCase(Locale.US);
         switch (key) {
+            case "bedrock":
+            case "mcpe":
+                return PRESET_BEDROCK;
             case "default":
             case "default_pc":
                 return PRESET_DEFAULT_PC;
@@ -461,6 +485,8 @@ public class ControlLayoutManager {
     public static ControlLayout createPresetLayout(String presetId) {
         String id = canonicalPresetId(presetId);
         switch (id) {
+            case PRESET_BEDROCK:
+                return createBedrockLayout();
             case PRESET_SURVIVAL:
                 return createSurvivalLayout();
             case PRESET_CREATIVE:
@@ -479,6 +505,62 @@ public class ControlLayoutManager {
             default:
                 return createDefaultPcLayout();
         }
+    }
+
+    /**
+     * Minecraft Bedrock Style + full Java Edition function buttons (F1, F2, F3, F5, F11, Tab, 1-9).
+     * Enables 360-degree analog joystick alongside right-hand Jump/Sneak/Sprint/Attack/Use/Place/Interact.
+     */
+    private static ControlLayout createBedrockLayout() {
+        ControlLayout layout = newPcBaseLayout(PRESET_BEDROCK, "NEXORA Bedrock Style", 1.0f, 1.0f, 0.008f);
+        layout.schemaVersion = 3;
+        layout.joystickEnabled = true;
+        layout.joystickX = 0.035f;
+        layout.joystickY = 0.48f;
+        layout.joystickSize = 0.23f;
+        layout.joystickOpacity = 0.62f;
+        layout.joystickDeadzone = 0.18f;
+        layout.joystickSensitivity = 1.0f;
+        layout.joystickFloating = false;
+        layout.joystickDiagonal = true;
+        layout.joystickAutoSprint = true;
+        layout.joystickSprintThreshold = 0.92f;
+
+        // Top Java function bar
+        layout.buttons.add(makeBtn("btn_esc", "ESC", "KEY_ESCAPE", "BUTTON_START", TYPE_KEY, 0.02f, 0.035f, 0.052f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_f1", "F1", "KEY_F1", "", TYPE_KEY, 0.078f, 0.035f, 0.044f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_f2", "F2", "KEY_F2", "", TYPE_KEY, 0.128f, 0.035f, 0.044f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_f3", "F3", "KEY_F3", "", TYPE_KEY, 0.178f, 0.035f, 0.044f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_f5", "F5", "KEY_F5", "", TYPE_CAMERA, 0.228f, 0.035f, 0.044f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_f11", "F11", "KEY_F11", "", TYPE_KEY, 0.278f, 0.035f, 0.046f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_tab", "TAB", "KEY_TAB", "BUTTON_SELECT", TYPE_KEY, 0.330f, 0.035f, 0.050f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_chat", "T", "KEY_T", "BUTTON_Y", TYPE_KEY, 0.875f, 0.035f, 0.048f, 0.075f, 0.56f, 10f, false));
+        layout.buttons.add(makeBtn("btn_drop", "Q", "KEY_Q", "BUTTON_B", TYPE_KEY, 0.930f, 0.035f, 0.048f, 0.075f, 0.56f, 10f, false));
+
+        // Left directional tap assist beside analog joystick
+        layout.buttons.add(makeBtn("btn_fwd", "W", "KEY_W", "", TYPE_KEY, 0.225f, 0.445f, 0.046f, 0.085f, 0.46f, 10f, false));
+        layout.buttons.add(makeBtn("btn_back", "S", "KEY_S", "", TYPE_KEY, 0.225f, 0.635f, 0.046f, 0.085f, 0.46f, 10f, false));
+        layout.buttons.add(makeBtn("btn_left", "A", "KEY_A", "", TYPE_KEY, 0.175f, 0.540f, 0.046f, 0.085f, 0.46f, 10f, false));
+        layout.buttons.add(makeBtn("btn_right", "D", "KEY_D", "", TYPE_KEY, 0.275f, 0.540f, 0.046f, 0.085f, 0.46f, 10f, false));
+
+        // Right Bedrock action cluster
+        layout.buttons.add(makeBtn("btn_sprint", "SPR", "KEY_LEFT_CONTROL", "BUTTON_THUMBL", TYPE_SPRINT, 0.725f, 0.300f, 0.068f, 0.105f, 0.62f, 99f, true));
+        ControlButton interact = makeBtn("btn_interact", "INT", "MOUSE_RIGHT", "", TYPE_AIM, 0.805f, 0.285f, 0.072f, 0.110f, 0.60f, 99f, false);
+        interact.longPressEnabled = true;
+        interact.longPressBinding = "KEY_F";
+        layout.buttons.add(interact);
+        layout.buttons.add(makeBtn("btn_inv", "E", "KEY_E", "BUTTON_X", TYPE_KEY, 0.892f, 0.285f, 0.074f, 0.110f, 0.64f, 14f, false));
+
+        layout.buttons.add(makeBtn("btn_attack", "ATK", "MOUSE_LEFT", "BUTTON_R1", TYPE_FIRE, 0.725f, 0.435f, 0.095f, 0.155f, 0.68f, 99f, false));
+        layout.buttons.add(makeBtn("btn_place", "PLC", "MOUSE_RIGHT", "", TYPE_AIM, 0.835f, 0.425f, 0.078f, 0.125f, 0.64f, 99f, false));
+        layout.buttons.add(makeBtn("btn_use", "USE", "MOUSE_RIGHT", "BUTTON_L1", TYPE_AIM, 0.922f, 0.435f, 0.062f, 0.125f, 0.62f, 99f, false));
+
+        layout.buttons.add(makeBtn("btn_sneak", "SNK", "KEY_LEFT_SHIFT", "BUTTON_THUMBR", TYPE_CROUCH, 0.755f, 0.635f, 0.088f, 0.138f, 0.64f, 99f, true));
+        layout.buttons.add(makeBtn("btn_jump", "JUMP", "KEY_SPACE", "BUTTON_A", TYPE_JUMP, 0.860f, 0.595f, 0.115f, 0.185f, 0.74f, 99f, false));
+
+        // Center bottom hotbar 1-9
+        addHotbarRow(layout, 0.280f, 0.875f, 0.044f, 0.092f, 0.005f, 0.54f);
+        return layout;
     }
 
     /**
@@ -709,6 +791,12 @@ public class ControlLayoutManager {
         public float joystickY = 0.50f;
         public float joystickSize = 0.22f;
         public float joystickOpacity = 0.85f;
+        public float joystickDeadzone = 0.18f;
+        public float joystickSensitivity = 1.0f;
+        public boolean joystickFloating = false;
+        public boolean joystickDiagonal = true;
+        public boolean joystickAutoSprint = true;
+        public float joystickSprintThreshold = 0.92f;
         public float overlayOpacity = 1.0f;
         public boolean controlsVisible = true;
         public boolean mouseCaptureDefault = true;
@@ -729,6 +817,12 @@ public class ControlLayoutManager {
             clone.joystickY = this.joystickY;
             clone.joystickSize = this.joystickSize;
             clone.joystickOpacity = this.joystickOpacity;
+            clone.joystickDeadzone = this.joystickDeadzone;
+            clone.joystickSensitivity = this.joystickSensitivity;
+            clone.joystickFloating = this.joystickFloating;
+            clone.joystickDiagonal = this.joystickDiagonal;
+            clone.joystickAutoSprint = this.joystickAutoSprint;
+            clone.joystickSprintThreshold = this.joystickSprintThreshold;
             clone.overlayOpacity = this.overlayOpacity;
             clone.controlsVisible = this.controlsVisible;
             clone.mouseCaptureDefault = this.mouseCaptureDefault;
@@ -757,10 +851,15 @@ public class ControlLayoutManager {
         public float y;
         public float width;
         public float height;
+        public float scale = 1.0f;
         public float opacity;
+        public String bgColor = "#12162B";
+        public String icon = "none";
         public boolean toggleable;
+        public boolean longPressEnabled = false;
+        public String longPressBinding = "";
 
-        // Extended schema-v2 editor properties (backward-compatible optional fields)
+        // Extended schema-v2/v3 editor properties (backward-compatible optional fields)
         // Left null by default so legacy JSON omitting "type" triggers inferTypeFromButton().
         public String type;
         public String controllerBinding = "";
@@ -807,6 +906,11 @@ public class ControlLayoutManager {
                     this.opacity,
                     this.toggleable
             );
+            c.scale = this.scale;
+            c.bgColor = this.bgColor != null ? this.bgColor : "#12162B";
+            c.icon = this.icon != null ? this.icon : "none";
+            c.longPressEnabled = this.longPressEnabled;
+            c.longPressBinding = this.longPressBinding != null ? this.longPressBinding : "";
             c.type = (this.type != null && !this.type.trim().isEmpty()) ? this.type : inferTypeFromButton(this);
             c.controllerBinding = this.controllerBinding != null ? this.controllerBinding : "";
             c.rotation = this.rotation;

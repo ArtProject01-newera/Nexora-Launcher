@@ -1,7 +1,28 @@
 import type { LaunchConfigModel, VirtualFileEntry } from '../types';
 
+export const DEFAULT_LAYOUT_CONFIG = {
+  layoutPreset: 'default' as const,
+  landscapeLayout: 'auto' as const,
+  navPosition: 'left' as const,
+  panelSpacing: 'normal' as const,
+  panelPadding: 'normal' as const,
+  componentScale: 1,
+  iconScale: 1,
+  textScale: 1,
+  homeLayout: 'zalith' as const,
+  showHomeHero: true,
+  showHomeStatus: true,
+  showHomeQuickAccess: true,
+  showHomeActivity: true,
+  showTopClock: true,
+  uiDensity: 'comfortable' as const,
+  sidebarCollapsed: false,
+};
+
 export const DEFAULT_CONFIG: LaunchConfigModel = {
   versionId: '1.21.4',
+  lastPlayedVersionId: undefined,
+  lastPlayedAt: undefined,
   allocatedRamMb: 2048,
   minRamMb: 512,
   resolutionScale: 0.85,
@@ -11,11 +32,15 @@ export const DEFAULT_CONFIG: LaunchConfigModel = {
   javaHomeOverride: '',
   customJvmArgs: '-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions',
   lowRamGuard: true,
+  mobileGluesMultidraw: true,
+  gl4esNoError: true,
+  zinkLazyDescriptors: true,
 
   language: 'en',
   startupTab: 'home',
   checkManifestOnBoot: true,
   confirmDestructive: true,
+  notificationsEnabled: true,
 
   fpsLimit: 60,
   fullscreenImmersive: true,
@@ -32,6 +57,7 @@ export const DEFAULT_CONFIG: LaunchConfigModel = {
   masterVolume: 100,
 
   storageMode: 'scoped',
+  gameDirectory: '.minecraft',
   autoCleanCache: false,
   isolateProfiles: true,
 
@@ -41,19 +67,25 @@ export const DEFAULT_CONFIG: LaunchConfigModel = {
   forceMemoryGC: true,
 
   accentPreset: 'purple',
-  uiDensity: 'comfortable',
+  glassTheme: 'aurora',
+  glassBlurPx: 22,
+  glassOpacityPct: 9,
+  enableGlassBlur: true,
   reducedMotion: false,
   showSplash: true,
-  sidebarCollapsed: false,
+  ...DEFAULT_LAYOUT_CONFIG,
 };
 
 export const SCOPED_STORAGE_DIRS = [
   'versions',
   'libraries',
   'assets',
+  'runtimes',
   'mods',
+  'modpacks',
   'resourcepacks',
   'shaderpacks',
+  'saves',
   'screenshots',
   'logs',
   'crash-reports',
@@ -63,7 +95,9 @@ export const SCOPED_STORAGE_DIRS = [
 export const STORAGE_KEYS = {
   config: 'nexora_launch_config_v2',
   offlineProfiles: 'nexora_offline_profiles_v1',
+  microsoftProfiles: 'nexora_microsoft_profiles_v1',
   activeOffline: 'nexora_active_offline_id_v1',
+  activeAccountRef: 'nexora_active_account_ref_v1',
   savedVersions: 'nexora_saved_versions_v1',
   installedContent: 'nexora_installed_content_v1',
   downloads: 'nexora_downloads_v2',

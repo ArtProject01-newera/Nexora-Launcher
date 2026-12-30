@@ -1,0 +1,139 @@
+name: NEXORA Full Edition — Kotlin/Compose Build & Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_bundle:
+        description: 'Build NEXORA-FULL-ARM64-Debug.apk & NEXORA-FULL-ARMv7-Debug.apk (requires bundled components)'
+        required: false
+        default: 'false'
+  push:
+    branches: [ main ]
+    paths:
+      - 'android-project/app/src/main/kotlin/**'
+      - 'android-project/app/src/main/AndroidManifest.xml'
+      - 'android-project/*.gradle.kts'
+      - 'android-project/app/build.gradle.kts'
+      - 'android-project/gradle/libs.versions.toml'
+      - '.github/workflows/android-compose-check.yml'
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_COMPILE_SDK: '35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
+  GRADLE_VERSION: '8.7'
+  JAVA_VERSION: '17'
+
+jobs:
+  verify-compose-debug:
+    name: Test & Build Kotlin/Compose Debug APKs (ARM64 & ARMv7)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-project
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Activate Gradle Kotlin DSL for CI verification
+        run: |
+          set -euo pipefail
+          rm -f settings.gradle build.gradle app/build.gradle
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          echo "Kotlin DSL + Room/KSP + Compose active for CI build."
+
+      - name: Secret scan (reject hardcoded credentials)
+        run: |
+          if grep -rnIE "password\s*=\s*\"|client_secret|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|AKIA[0-9A-Z]{16}" app/src/main/; then
+            echo "ERROR: Potential hardcoded credential detected."
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+      - name: Run Unit Tests (ARM64 & ARMv7)
+        run: |
+          GRADLE_CMD="gradle"
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          fi
+          echo "GRADLE_CMD=$GRADLE_CMD" >> "$GITHUB_ENV"
+          "$GRADLE_CMD" testArm64DebugUnitTest testArmv7DebugUnitTest --no-daemon
+
+      - name: Build ARM64 & ARMv7 Debug APKs (Kotlin + Compose)
+        env:
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+        run: |
+          FULL_FLAG="${{ github.event.inputs.full_bundle || 'false' }}"
+          "$GRADLE_CMD" assembleArm64Debug assembleArmv7Debug \
+            -Pnexora.fullBundle="$FULL_FLAG" \
+            -Pnexora.requireFullBundle="$FULL_FLAG" \
+            --no-daemon
+
+      - name: Verify debuggable flag, strict ABI isolation & SHA-256
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
+          A64=$(find app/build/outputs/apk/arm64/debug -name "*.apk" | head -n 1)
+          A32=$(find app/build/outputs/apk/armv7/debug -name "*.apk" | head -n 1)
+          test -s "$A64" || { echo "ERROR: Missing ARM64 Debug APK"; exit 1; }
+          test -s "$A32" || { echo "ERROR: Missing ARMv7 Debug APK"; exit 1; }
+
+          "$BUILD_TOOLS/aapt2" dump badging "$A64" | grep -q "application-debuggable"
+          "$BUILD_TOOLS/aapt2" dump badging "$A32" | grep -q "application-debuggable"
+
+          if unzip -l "$A64" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARM64 native library leaked into ARM64 Debug APK!"
+            exit 1
+          fi
+          if unzip -l "$A32" | grep -E "lib/(arm64-v8a|x86|x86_64)/.*\.so$"; then
+            echo "ERROR: Non-ARMv7 native library leaked into ARMv7 Debug APK!"
+            exit 1
+          fi
+
+          mkdir -p dist-checksums
+          sha256sum "$A64" "$A32" | tee dist-checksums/SHA256SUMS-COMPOSE-DEBUG.txt
+          echo "ARM64_APK=$A64" >> "$GITHUB_ENV"
+          echo "ARMV7_APK=$A32" >> "$GITHUB_ENV"
+
+      - name: Upload ARM64 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-FULL-ARM64-Debug
+          path: android-project/${{ env.ARM64_APK }}
+          if-no-files-found: error
+
+      - name: Upload ARMv7 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-FULL-ARMv7-Debug
+          path: android-project/${{ env.ARMV7_APK }}
+          if-no-files-found: error
+
+      - name: Upload Checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-compose-debug-sha256sums
+          path: android-project/dist-checksums/SHA256SUMS-COMPOSE-DEBUG.txt
+          if-no-files-found: error

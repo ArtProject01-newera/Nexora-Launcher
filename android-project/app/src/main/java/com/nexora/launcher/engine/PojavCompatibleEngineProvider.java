@@ -96,7 +96,8 @@ public class PojavCompatibleEngineProvider implements MinecraftEngineProvider {
                 resolution.effective,
                 caps.primaryAbi,
                 config.gl4esNoError,
-                config.zinkLazyDescriptors
+                config.zinkLazyDescriptors,
+                config.mobileGluesMultidraw
         );
 
         List<String> lines = new ArrayList<>();

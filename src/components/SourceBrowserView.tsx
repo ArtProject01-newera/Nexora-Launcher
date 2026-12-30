@@ -20,6 +20,7 @@ import type { ProjectFileEntry, VirtualFileEntry } from '../types';
 import {
   INITIAL_WORKSPACE_FILES,
   STORAGE_KEYS,
+  downloadJsonFile,
   formatBytes,
   readStorage,
   writeStorage,
@@ -237,6 +238,18 @@ export function SourceBrowserView({ files, onExportZip, onActivity }: SourceBrow
     setFeedback(`Deleted "${entry.name}".`);
   };
 
+  const handleExportWorkspaceBackup = () => {
+    downloadJsonFile('nexora_workspace_backup.json', {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      directories: allFolders,
+      entryCount: entries.length,
+      entries,
+    });
+    setFeedback(`Exported metadata backup for ${entries.length} workspace item(s).`);
+    onActivity('Exported workspace backup', `${entries.length} virtual directory entries`);
+  };
+
   return (
     <div className="nx-fade-in space-y-4">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -336,6 +349,14 @@ export function SourceBrowserView({ files, onExportZip, onActivity }: SourceBrow
               >
                 <Upload className="h-3.5 w-3.5" />
                 Import File / ZIP
+              </button>
+              <button
+                type="button"
+                onClick={handleExportWorkspaceBackup}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-semibold text-slate-200 hover:border-purple-400/50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Backup Metadata
               </button>
             </div>
           </div>

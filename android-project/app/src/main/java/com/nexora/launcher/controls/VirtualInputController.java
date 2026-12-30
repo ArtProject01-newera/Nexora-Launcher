@@ -38,7 +38,11 @@ public class VirtualInputController {
     public static final String SOURCE_GAMEPAD = "gamepad";
     public static final String SOURCE_HARDWARE_KB = "hw_kb";
 
-    private static final float JOYSTICK_DEADZONE = 0.25f;
+    private float joystickDeadzone = 0.18f;
+    private float joystickSensitivity = 1.0f;
+    private boolean joystickDiagonalEnabled = true;
+    private boolean joystickAutoSprint = true;
+    private float joystickSprintThreshold = 0.92f;
 
     private NativeInputSink sink;
     private CaptureStateListener captureListener;
@@ -67,6 +71,20 @@ public class VirtualInputController {
         this.mouseSensitivity = clamp(mouseSensitivity, 0.2f, 3.0f);
         this.scrollSensitivity = clamp(scrollSensitivity, 0.2f, 3.0f);
         this.invertY = invertY;
+    }
+
+    public void setJoystickConfig(
+            float deadzone,
+            float sensitivity,
+            boolean diagonalEnabled,
+            boolean autoSprint,
+            float sprintThreshold
+    ) {
+        this.joystickDeadzone = clamp(deadzone, 0.0f, 0.50f);
+        this.joystickSensitivity = clamp(sensitivity, 0.4f, 2.5f);
+        this.joystickDiagonalEnabled = diagonalEnabled;
+        this.joystickAutoSprint = autoSprint;
+        this.joystickSprintThreshold = clamp(sprintThreshold, 0.5f, 1.0f);
     }
 
     public boolean isToggleActive(String id) {
@@ -134,16 +152,48 @@ public class VirtualInputController {
         }
     }
 
+    public void dispatchLongPress(ControlLayoutManager.ControlButton button, boolean down) {
+        if (button == null || !button.longPressEnabled || button.longPressBinding == null || button.longPressBinding.trim().isEmpty()) {
+            return;
+        }
+        String lpSource = "lp:" + (button.id != null ? button.id : button.longPressBinding);
+        dispatchBinding(lpSource, button.longPressBinding, down);
+    }
+
     public void setJoystickVector(float nx, float ny) {
-        boolean forward = ny < -JOYSTICK_DEADZONE;
-        boolean backward = ny > JOYSTICK_DEADZONE;
-        boolean left = nx < -JOYSTICK_DEADZONE;
-        boolean right = nx > JOYSTICK_DEADZONE;
+        float sx = nx * joystickSensitivity;
+        float sy = ny * joystickSensitivity;
+        float mag = (float) Math.sqrt(sx * sx + sy * sy);
+
+        boolean forward = false;
+        boolean backward = false;
+        boolean left = false;
+        boolean right = false;
+
+        if (mag > joystickDeadzone) {
+            if (joystickDiagonalEnabled) {
+                forward = sy < -joystickDeadzone;
+                backward = sy > joystickDeadzone;
+                left = sx < -joystickDeadzone;
+                right = sx > joystickDeadzone;
+            } else {
+                if (Math.abs(sy) >= Math.abs(sx)) {
+                    forward = sy < -joystickDeadzone;
+                    backward = sy > joystickDeadzone;
+                } else {
+                    left = sx < -joystickDeadzone;
+                    right = sx > joystickDeadzone;
+                }
+            }
+        }
+
+        boolean autoSprint = joystickAutoSprint && forward && mag >= joystickSprintThreshold;
 
         pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_W, forward);
         pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_S, backward);
         pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_A, left);
         pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_D, right);
+        pressKey(SOURCE_JOYSTICK, GlfwKeyCodes.KEY_LEFT_CONTROL, autoSprint);
     }
 
     public void sendRawKey(int glfwKeyCode, boolean pressed) {

@@ -11,6 +11,14 @@ const DEPENDENCY_ROWS = [
     status: 'Requires native .so build',
   },
   {
+    name: 'ZalithLauncher2Plus',
+    role: 'UX, instance & renderer feature reference',
+    license: 'GPL-3.0-only',
+    arm64: 'Reference architecture',
+    armv7: 'Reference architecture',
+    status: 'Attribution preserved in NOTICE.md',
+  },
+  {
     name: 'LWJGL 3',
     role: 'Windowing, OpenGL & input bridge',
     license: 'BSD-3-Clause',
@@ -25,6 +33,22 @@ const DEPENDENCY_ROWS = [
     arm64: 'Supported',
     armv7: 'Supported',
     status: 'Profile wired in LwjglBridge',
+  },
+  {
+    name: 'LTW (LibGL Thin Wrapper)',
+    role: 'Lightweight OpenGL ES 3.x translator',
+    license: 'LGPL-2.1-or-later',
+    arm64: 'Supported upstream (GLES 3.0+)',
+    armv7: 'GLES 3.0+ (driver-dependent)',
+    status: 'Requires native .so build',
+  },
+  {
+    name: 'MobileGlues',
+    role: 'OpenGL ES 3.x desktop GL translator',
+    license: 'LGPL-2.1-or-later',
+    arm64: 'Supported upstream (GLES 3.0+)',
+    armv7: 'Not supported',
+    status: 'Requires native .so build',
   },
   {
     name: 'Mesa Zink',

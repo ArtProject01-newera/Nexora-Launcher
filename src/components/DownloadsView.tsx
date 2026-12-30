@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
@@ -8,7 +8,9 @@ import {
   Pause,
   Play,
   RotateCcw,
+  ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { DownloadQueueItem } from '../types';
 import { formatBytes } from '../utils/storage';
@@ -33,6 +35,48 @@ export function DownloadsView({
   onBrowseMods,
 }: DownloadsViewProps) {
   const [tab, setTab] = useState<'active' | 'history'>('active');
+  const [hashAlgo, setHashAlgo] = useState<'SHA-256' | 'SHA-1'>('SHA-256');
+  const [expectedHash, setExpectedHash] = useState('');
+  const [verifyState, setVerifyState] = useState<{
+    filename: string;
+    sizeBytes: number;
+    actual: string;
+    match: boolean | null;
+    error?: string;
+  } | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const verifyInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleVerifyFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setVerifying(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest(hashAlgo, buffer);
+      const actual = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const cleanExpected = expectedHash.trim().toLowerCase();
+      setVerifyState({
+        filename: file.name,
+        sizeBytes: file.size,
+        actual,
+        match: cleanExpected ? actual === cleanExpected : null,
+      });
+    } catch (err) {
+      setVerifyState({
+        filename: file.name,
+        sizeBytes: file.size,
+        actual: '',
+        match: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setVerifying(false);
+      e.target.value = '';
+    }
+  };
 
   const activeItems = useMemo(
     () => items.filter((i) => i.status === 'queued' || i.status === 'paused' || i.status === 'failed'),
@@ -61,7 +105,7 @@ export function DownloadsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0e1c] p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] p-1">
             <button
               type="button"
               onClick={() => setTab('active')}
@@ -125,6 +169,78 @@ export function DownloadsView({
         </div>
       </div>
 
+      {/* Real SHA-1 / SHA-256 File Integrity Verifier */}
+      <section className="nx-panel rounded-2xl p-4">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="inline-flex items-center gap-2 font-display text-sm font-bold text-white">
+              <ShieldCheck className="h-4 w-4 text-purple-400" />
+              Verify File Integrity ({hashAlgo})
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Computes real cryptographic hashes locally via Web Crypto API. Never uploads your file.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={hashAlgo}
+              onChange={(e) => setHashAlgo(e.target.value as 'SHA-256' | 'SHA-1')}
+              className="nx-input rounded-lg px-2.5 py-1.5 font-mono text-xs"
+            >
+              <option value="SHA-256">SHA-256</option>
+              <option value="SHA-1">SHA-1</option>
+            </select>
+            <input
+              type="text"
+              value={expectedHash}
+              onChange={(e) => setExpectedHash(e.target.value)}
+              placeholder="Expected hash (optional)"
+              className="nx-input w-56 rounded-lg px-3 py-1.5 font-mono text-xs"
+            />
+            <input
+              ref={verifyInputRef}
+              type="file"
+              onChange={handleVerifyFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={verifying}
+              onClick={() => verifyInputRef.current?.click()}
+              className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-purple-500/45 bg-purple-500/15 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {verifying ? 'Hashing...' : 'Select File'}
+            </button>
+          </div>
+        </div>
+        {verifyState && (
+          <div
+            className={`mt-3 rounded-xl border px-3.5 py-2.5 font-mono text-[11px] ${
+              verifyState.match === true
+                ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                : verifyState.match === false
+                  ? 'border-rose-500/40 bg-rose-950/35 text-rose-200'
+                  : 'border-white/10 bg-[#0b0e1e] text-slate-300'
+            }`}
+          >
+            <p className="font-semibold">
+              {verifyState.filename} ({formatBytes(verifyState.sizeBytes)}) —{' '}
+              {verifyState.error
+                ? `ERROR: ${verifyState.error}`
+                : verifyState.match === true
+                  ? 'MATCH'
+                  : verifyState.match === false
+                    ? 'MISMATCH'
+                    : `${hashAlgo} COMPUTED`}
+            </p>
+            {verifyState.actual && (
+              <p className="mt-1 break-all text-slate-300">{verifyState.actual}</p>
+            )}
+          </div>
+        )}
+      </section>
+
       {visible.length === 0 ? (
         <div className="nx-panel flex flex-col items-center justify-center rounded-2xl p-10 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-500/15 text-purple-300">
@@ -184,10 +300,27 @@ export function DownloadsView({
                     <p className="truncate font-display text-sm font-bold text-white">
                       {item.title}
                     </p>
-                    <p className="mt-0.5 text-xs text-slate-400">
+                    <p className="mt-0.5 text-xs text-slate-300/85">
                       {item.kind} · {item.subtitle} ·{' '}
                       <span className="font-mono nx-tabular">{item.addedAt}</span>
+                      {typeof item.speedBps === 'number' && item.speedBps > 0 && (
+                        <> · <span className="font-mono nx-tabular text-sky-300">{formatBytes(item.speedBps)}/s</span></>
+                      )}
+                      {typeof item.etaSeconds === 'number' && item.etaSeconds > 0 && (
+                        <> · <span className="font-mono nx-tabular text-slate-300">ETA {item.etaSeconds}s</span></>
+                      )}
+                      {typeof item.sizeBytes === 'number' && item.sizeBytes > 0 && (
+                        <> · <span className="font-mono nx-tabular text-slate-400">
+                          {typeof item.downloadedBytes === 'number' ? `${formatBytes(item.downloadedBytes)} / ` : ''}
+                          {formatBytes(item.sizeBytes)}
+                        </span></>
+                      )}
                     </p>
+                    {item.errorLog && (
+                      <p className="mt-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 font-mono text-[11px] text-rose-200">
+                        {item.errorLog}
+                      </p>
+                    )}
                     <div className="mt-2.5 flex items-center gap-3">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
                         <div
